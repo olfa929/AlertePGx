@@ -18,6 +18,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from .evidence import REFERENCES, justifier
+
 Level = Literal["nc", "vert", "jaune", "orange", "rouge"]
 Phenotype = Literal["UM", "NM", "IM", "PM"]
 
@@ -101,21 +103,30 @@ class Alternative:
     """Molécule proposée en remplacement, avec la raison du choix.
 
     `rang` ordonne les propositions : 1 = premier choix.
+    `pharmacologie` expose le mécanisme qui justifie le remplacement ;
+    `references` renvoie aux sources vérifiables.
     """
 
     molecule: str
     rang: int
     justification: str
+    pharmacologie: str = ""
     reserve: str | None = None  # contre-indication résiduelle à vérifier
+    references: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
-        out = {
+        out: dict[str, Any] = {
             "molecule": self.molecule,
             "rang": self.rang,
             "justification": self.justification,
         }
+        if self.pharmacologie:
+            out["pharmacologie"] = self.pharmacologie
         if self.reserve:
             out["reserve"] = self.reserve
+        if self.references:
+            out["references"] = [REFERENCES[c].to_dict() for c in self.references
+                                 if c in REFERENCES]
         return out
 
 
@@ -240,21 +251,43 @@ RULES: tuple[Rule, ...] = (
 # filtré ensuite par le contexte clinique du patient.
 
 # Molécules candidates, indépendantes du CYP2D6 pour leur effet antalgique.
-_CANDIDATS: dict[str, tuple[str, str | None]] = {
+# (justification, pharmacologie détaillée, réserve par défaut, références)
+_CANDIDATS: dict[str, tuple[str, str, str | None, tuple[str, ...]]] = {
     "morphine": (
         "Opioïde de référence : actif par lui-même, son effet ne dépend pas "
         "de la bioactivation par le CYP2D6.",
+        "La morphine est un agoniste μ actif sous sa forme administrée : elle "
+        "ne requiert aucune activation enzymatique préalable. Son métabolisme "
+        "est une glucuronoconjugaison hépatique par l'UGT2B7, voie "
+        "indépendante du CYP2D6. Le phénotype CYP2D6 du patient, quel qu'il "
+        "soit, n'influence donc ni le délai ni l'intensité de l'analgésie — "
+        "ce qui rend la réponse prévisible là où la codéine ne l'est pas.",
         None,
+        ("cpic_opioides",),
     ),
     "oxycodone": (
         "Oxycodone : active par elle-même ; le CYP2D6 ne produit qu'un "
         "métabolite accessoire (oxymorphone), sans impact clinique majeur.",
+        "L'oxycodone possède une activité agoniste μ intrinsèque. Le CYP2D6 la "
+        "convertit en oxymorphone, plus puissante, mais cette voie reste "
+        "minoritaire : la voie principale est la N-déméthylation par le CYP3A4 "
+        "en noroxycodone, peu active. Les études d'exposition montrent que la "
+        "variation du phénotype CYP2D6 modifie peu l'effet analgésique global, "
+        "ce qui vaut à l'oxycodone une recommandation CPIC moins restrictive "
+        "que celle de la codéine.",
         None,
+        ("cpic_opioides",),
     ),
     "paracetamol": (
         "Analgésie multimodale non opioïde, à associer pour réduire la dose "
         "d'opioïde nécessaire.",
+        "Le paracétamol n'agit pas sur le récepteur opioïde et son métabolisme "
+        "ne fait pas intervenir le CYP2D6. Son intérêt ici est l'épargne "
+        "morphinique : associé à un opioïde, il réduit la dose nécessaire, donc "
+        "l'exposition aux effets dépresseurs respiratoires. Il ne remplace pas "
+        "un opioïde dans une analgésie post-opératoire, d'où son rang.",
         "Respecter la dose maximale et adapter en cas d'insuffisance hépatique.",
+        (),
     ),
 }
 
@@ -280,26 +313,37 @@ def alternatives(drug: str, phenotype: Phenotype | None,
         return []
 
     propositions: list[Alternative] = []
-    for candidat, (justification, reserve) in _CANDIDATS.items():
+    for candidat, (justification, pharmacologie, reserve, refs) in _CANDIDATS.items():
         if candidat == molecule or candidat in a_eviter:
             continue
 
         # Le contexte clinique peut disqualifier un candidat ou le nuancer.
+        references = refs
         if candidat == "morphine" and egfr is not None and egfr < 30:
-            reserve = ("Insuffisance rénale sévère : accumulation de "
-                       "morphine-6-glucuronide. Réduire la dose et espacer les prises.")
+            reserve = ("Insuffisance rénale sévère (DFG "
+                       f"{egfr:g} mL/min/1,73 m²) : accumulation de "
+                       "morphine-6-glucuronide, métabolite actif à élimination "
+                       "rénale. Réduire la dose, espacer les prises et prolonger "
+                       "la surveillance respiratoire.")
+            references = refs + ("m6g_renal",)
         if candidat in ("morphine", "oxycodone") and spo2 is not None and spo2 < 92:
-            reserve = ("Hypoxémie : titration prudente et surveillance "
-                       "respiratoire renforcée en SSPI, quel que soit l'opioïde.")
+            reserve = (f"Hypoxémie préopératoire (SpO2 {spo2:g} %) : la réserve "
+                       "en oxygène est réduite. Titration prudente et "
+                       "surveillance respiratoire renforcée en SSPI, quel que "
+                       "soit l'opioïde retenu.")
+            references = references + ("opioides_respiratoire",)
 
-        propositions.append(Alternative(candidat, 0, justification, reserve))
+        propositions.append(
+            Alternative(candidat, 0, justification, pharmacologie, reserve, references)
+        )
 
     # Ordre de préférence : le non-opioïde en appoint, jamais en premier choix
     # d'une analgésie de remplacement d'un opioïde.
     ordre = {"morphine": 1, "oxycodone": 2, "paracetamol": 3}
     propositions.sort(key=lambda a: ordre.get(a.molecule, 99))
     return [
-        Alternative(a.molecule, i + 1, a.justification, a.reserve)
+        Alternative(a.molecule, i + 1, a.justification, a.pharmacologie,
+                    a.reserve, a.references)
         for i, a in enumerate(propositions)
     ]
 
@@ -364,16 +408,30 @@ def evaluate(
     matched = [r for r in RULES if all(_matches(facts, c) for c in r.conditions)]
     matched.sort(key=lambda r: LEVELS[r.level], reverse=True)
 
-    alerts = [
-        {
+    # Chaque alerte porte sa justification : mécanisme, constatations tracées
+    # au DMI, conduite à tenir et références vérifiables.
+    contexte = {
+        "genotype": f"{allele1}/{allele2}",
+        "phenotype": phenotype,
+        "activity_score": score,
+        "drug": facts["drug"],
+        "spo2": spo2,
+        "egfr": egfr,
+        "inhibiteurs": inhibitors,
+    }
+    alerts = []
+    for r in matched:
+        alerte = {
             "code": r.code,
             "level": r.level,
             "title": r.title,
             "message": r.message,
             "source": r.source,
         }
-        for r in matched
-    ]
+        justification = justifier(r.code, contexte)
+        if justification:
+            alerte["justification"] = justification
+        alerts.append(alerte)
     return Evaluation(
         phenotype=phenotype,
         activity_score=score,

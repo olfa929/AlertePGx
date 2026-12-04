@@ -23,25 +23,34 @@
   letter-spacing:.14em;color:var(--ink-3)}
 .chart-head .bar dd{margin:4px 0 0;font-size:17px;font-weight:700}
 
-/* planche anatomique : repères cliniques reliés à la silhouette */
-.body-view{position:relative;display:grid;place-items:center;padding:18px 0 10px}
-.body-view svg.figure{width:132px;height:auto;display:block}
-.hotspot{position:absolute;display:flex;align-items:center;gap:8px;
-  background:var(--paper);border:1px solid var(--rule);padding:4px 10px 4px 7px;white-space:nowrap}
-.hotspot i{width:9px;height:9px;flex:none}
-.hotspot b{font-size:16px;font-weight:700;font-variant-numeric:tabular-nums}
-.hotspot span{font-size:9.5px;font-weight:700;text-transform:uppercase;
-  letter-spacing:.1em;color:var(--ink-3)}
-.hs-spo2{top:13%;left:0}
-.hs-fc{top:32%;right:0}
-.hs-pa{top:51%;left:-4%}
-.hs-temp{top:69%;right:2%}
-.hs-dfg{top:85%;left:2%}
-@media(max-width:860px){
-  .body-view{display:block;text-align:center}
-  .hotspot{position:static;display:inline-flex;margin:4px}
-  .hotspots{margin-top:12px}
-}
+/* planche anatomique tridimensionnelle */
+.body-view{position:relative;height:430px;
+  background:radial-gradient(118% 88% at 50% 8%,#223052 0%,#141C2E 48%,#0B111C 100%);
+  border-bottom:1px solid var(--rule);overflow:hidden;
+  -webkit-user-select:none;user-select:none;touch-action:pan-y}
+.body-view::after{content:"";position:absolute;inset:0;pointer-events:none;
+  background:repeating-linear-gradient(0deg,rgba(255,255,255,.028) 0 1px,
+             transparent 1px 3px)}
+.b3d-lines{position:absolute;inset:0;pointer-events:none;overflow:visible}
+.b3d-line{fill:none;stroke:rgba(190,210,245,.5);stroke-width:1;
+  stroke-dasharray:3 2.5}
+.b3d-pt{fill:#fff;stroke:rgba(120,160,230,.9);stroke-width:1.2}
+.b3d-tag{position:absolute;pointer-events:none;white-space:nowrap;
+  background:rgba(12,18,30,.84);border:1px solid rgba(150,180,230,.34);
+  padding:5px 11px;backdrop-filter:blur(3px)}
+.b3d-left{left:14px}
+.b3d-right{right:14px;text-align:right}
+.b3d-k{display:block;font-size:9px;font-weight:700;text-transform:uppercase;
+  letter-spacing:.17em;color:#92A6C8}
+.b3d-v{display:block;font-size:19px;font-weight:700;line-height:1.2;
+  font-variant-numeric:tabular-nums}
+.b3d-v em{font-style:normal;font-size:11.5px;margin-left:3px;color:#A8B8D4}
+.b3d-hint{position:absolute;left:0;right:0;bottom:9px;text-align:center;
+  font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;
+  color:rgba(165,185,220,.5);pointer-events:none}
+.b3d-fallback{position:absolute;inset:0;display:grid;place-items:center;
+  color:#A8B8D4;font-style:italic;font-size:14px;padding:24px;text-align:center}
+@media(max-width:860px){.body-view{height:370px}}
 </style>
 </head>
 <body>
@@ -67,24 +76,6 @@ const id = new URLSearchParams(location.search).get('id') || '';
 const COULEUR = { rouge:'var(--rouge)', orange:'var(--orange)',
                   jaune:'var(--jaune)', vert:'var(--vert)', nc:'var(--gris)' };
 
-/* Planche anatomique au trait : repère visuel pour situer les constantes. */
-const FIGURE = `<svg class="figure" viewBox="0 0 120 300" fill="none" aria-hidden="true">
-  <g stroke="var(--ink)" stroke-width="1.3" fill="var(--paper-2)">
-    <circle cx="60" cy="27" r="19"/>
-    <path d="M60 46c-14 0-24 7-26 20l-5 46c-1 8 3 12 8 12h46c5 0 9-4 8-12l-5-46c-2-13-12-20-26-20Z"/>
-    <path d="M34 68 22 118c-2 7 0 12 5 13s9-2 10-9l9-42Z"/>
-    <path d="M86 68l12 50c2 7 0 12-5 13s-9-2-10-9l-9-42Z"/>
-    <path d="M40 124h40l5 70-6 92c-1 7-4 10-9 10s-8-3-9-10l-6-74-6 74c-1 7-4 10-9 10s-8-3-9-10l-6-92Z"/>
-  </g>
-  <g stroke="var(--rouge)" stroke-width="1.2" fill="none">
-    <path d="M42 88h7l4-10 6 20 5-10h10"/>
-  </g>
-  <g stroke="var(--ink)" stroke-width=".7" stroke-dasharray="2 3" opacity=".45">
-    <line x1="60" y1="150" x2="60" y2="178"/>
-    <ellipse cx="48" cy="152" rx="7" ry="10"/><ellipse cx="72" cy="152" rx="7" ry="10"/>
-  </g>
-</svg>`;
-
 function fld(m) {
   const u = m.unite ? `<span class="u"> ${esc(m.unite)}</span>` : '';
   const note = m.commentaire ? `<span class="note">${esc(m.commentaire)}</span>` : '';
@@ -108,12 +99,10 @@ function bloc(titre, items, meta) {
   </section>`;
 }
 
-function hotspot(cls, valeur, unite, libelle, niveau) {
-  if (valeur == null) return '';
-  return `<div class="hotspot ${cls}">
-    <i style="background:${COULEUR[niveau]}"></i>
-    <div><b>${esc(valeur)}${unite ? ` ${esc(unite)}` : ''}</b>
-         <span>${esc(libelle)}</span></div></div>`;
+/** Repères projetés sur la planche 3D, positionnés en deux colonnes. */
+function repere(cle, libelle, valeur, unite, niveau, cote, haut) {
+  if (valeur == null) return null;
+  return { cle, libelle, valeur, unite, niveau, cote, haut };
 }
 
 try {
@@ -166,15 +155,8 @@ try {
         <section class="card">
           <div class="card-head"><h3>Planche clinique</h3>
             <span class="meta"><i class="dot live"></i> moniteur</span></div>
-          <div class="body-view">
-            ${FIGURE}
-            <div class="hotspots">
-              ${hotspot('hs-spo2', spo2, '%', 'SpO2', nSpo2)}
-              ${hotspot('hs-fc', fc, '/min', 'Fréq. card.', 'vert')}
-              ${hotspot('hs-pa', pas != null ? `${pas}/${pad}` : null, '', 'Pression', 'vert')}
-              ${hotspot('hs-temp', temp, '°C', 'Temp.', 'vert')}
-              ${hotspot('hs-dfg', dfg, '', 'DFG', nDfg)}
-            </div>
+          <div class="body-view" id="planche">
+            <div class="b3d-fallback" id="planche3dErr">Chargement de la planche…</div>
           </div>
         </section>
 
@@ -197,6 +179,42 @@ try {
           Évaluer une prescription</a>
       </div>
     </div>`;
+
+  // Planche 3D : chargée après le rendu du dossier, et facultative —
+  // si WebGL ou le CDN font défaut, le dossier reste entièrement lisible.
+  const reperes = [
+    repere('spo2', 'SpO2', spo2, '%', nSpo2, 'left'),
+    repere('fc', 'Fréq. cardiaque', fc, '/min', 'vert', 'right'),
+    repere('pa', 'Pression art.', pas != null ? `${pas}/${pad}` : null, 'mmHg', 'vert', 'right'),
+    repere('temperature', 'Température', temp, '°C', 'vert', 'left'),
+    repere('dfg', 'DFG', dfg, 'mL/min', nDfg, 'left'),
+  ].filter(Boolean);
+
+  // Deux colonnes : on échelonne verticalement pour éviter les chevauchements.
+  const compteur = { left: 0, right: 0 };
+  const depart = { left: 11, right: 22 };
+  for (const r of reperes) {
+    r.haut = depart[r.cote] + compteur[r.cote]++ * 26;
+  }
+
+  try {
+    const { mountBody3D } = await import('/static/js/body3d.js');
+    const hote = document.getElementById('planche');
+    hote.innerHTML = '';
+    const demonter = mountBody3D(hote, reperes);
+    // positionnement vertical des étiquettes, dans l'ordre des repères
+    hote.querySelectorAll('.b3d-tag').forEach((el, i) => {
+      el.style.top = `${reperes[i].haut}%`;
+    });
+    hote.insertAdjacentHTML('beforeend',
+      '<div class="b3d-hint">Faites glisser pour pivoter</div>');
+    window.addEventListener('pagehide', demonter, { once: true });
+  } catch (err) {
+    console.error('Planche 3D indisponible :', err);
+    const hote = document.getElementById('planche');
+    hote.innerHTML = '<div class="b3d-fallback">Planche tridimensionnelle indisponible ' +
+      'sur ce poste — les constantes restent lisibles ci-contre.</div>';
+  }
 } catch (err) {
   errorBox($('#erreur'), err.message);
 }

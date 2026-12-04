@@ -120,7 +120,8 @@ function rendreResultat(r) {
           <div class="t"><b>${esc(a.title)}</b><code>${esc(a.code)}</code>
             <span class="pill ${esc(a.level)}">${esc(LEVEL_FR[a.level])}</span></div>
           <p>${esc(a.message)}</p>
-          <p class="src">Source — ${esc(a.source)}</p>
+          ${justification(a)}
+          <p class="src">Règle — ${esc(a.source)}</p>
         </div>`).join('')
       : `<div class="alert"><div class="t"><b>Aucune règle déclenchée</b></div>
          <p>Cette molécule ne dépend pas du CYP2D6 et aucune règle clinique ne s'applique
@@ -131,6 +132,42 @@ function rendreResultat(r) {
   $('#resultat').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
+/** Justification détaillée : pourquoi, sur quelles données, d'après quelles sources. */
+function justification(a) {
+  const j = a.justification;
+  if (!j) return '';
+  return `<details class="just">
+    <summary>Pourquoi cette alerte ?</summary>
+    <div class="just-body">
+
+      <h4>Mécanisme</h4>
+      <p>${esc(j.mecanisme)}</p>
+
+      <h4>Constatations ayant déclenché la règle</h4>
+      <table class="tbl just-tbl">
+        <thead><tr><th>Donnée</th><th>Valeur</th><th>Seuil</th><th>Provenance</th></tr></thead>
+        <tbody>${j.constatations.map(c => `
+          <tr><td>${esc(c.libelle)}</td>
+              <td><b>${esc(c.valeur)}</b></td>
+              <td class="mono">${esc(c.seuil || '—')}</td>
+              <td class="tiny" style="font-style:normal">${esc(c.source)}</td></tr>`).join('')}
+        </tbody>
+      </table>
+
+      <h4>Conduite à tenir</h4>
+      <ol class="just-conduite">${j.conduite.map(c => `<li>${esc(c)}</li>`).join('')}</ol>
+
+      <h4>Sources</h4>
+      <ul class="just-refs">${j.references.map(ref => `
+        <li><span class="pill outline">${esc(ref.type)}</span>
+          ${esc(ref.citation)}
+          <a href="${esc(ref.url)}" target="_blank" rel="noopener">${esc(ref.identifiant)} ↗</a>
+        </li>`).join('')}</ul>
+
+    </div>
+  </details>`;
+}
+
 /** Une alerte qui dit « éviter » doit dire « faire quoi ». */
 function blocAlternatives(liste) {
   if (!liste?.length) return '';
@@ -139,15 +176,23 @@ function blocAlternatives(liste) {
       <span class="meta">proposition — la décision reste au prescripteur</span></div>
     <table class="tbl">
       <thead><tr><th style="width:52px">Rang</th><th>Molécule</th>
-        <th>Justification</th></tr></thead>
+        <th>Justification pharmacologique</th></tr></thead>
       <tbody>${liste.map(a => `
         <tr>
           <td class="num" style="text-align:center;font-size:20px;font-weight:700">${esc(a.rang)}</td>
           <td style="text-transform:capitalize;font-weight:700;white-space:nowrap">${esc(a.molecule)}</td>
-          <td>${esc(a.justification)}
-            ${a.reserve ? `<div class="msg err" style="margin-top:8px;border:none;
-              border-left:5px solid var(--rouge);padding:7px 11px;font-size:14px">
-              <b>Réserve —</b> ${esc(a.reserve)}</div>` : ''}</td>
+          <td>
+            <p>${esc(a.justification)}</p>
+            ${a.pharmacologie ? `<p style="margin-top:8px">${esc(a.pharmacologie)}</p>` : ''}
+            ${a.reserve ? `<div class="msg err" style="margin-top:9px;border:none;
+              border-left:5px solid var(--rouge);padding:8px 12px;font-size:14.5px">
+              <b>Réserve —</b> ${esc(a.reserve)}</div>` : ''}
+            ${a.references?.length ? `<ul class="just-refs" style="margin-top:9px">
+              ${a.references.map(ref => `<li><span class="pill outline">${esc(ref.type)}</span>
+                ${esc(ref.citation)}
+                <a href="${esc(ref.url)}" target="_blank" rel="noopener">${esc(ref.identifiant)} ↗</a>
+              </li>`).join('')}</ul>` : ''}
+          </td>
         </tr>`).join('')}</tbody>
     </table>
   </section>`;

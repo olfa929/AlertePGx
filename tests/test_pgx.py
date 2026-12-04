@@ -148,7 +148,8 @@ def test_contrat_json_stable():
     """Le frontend dépend de ces clés exactement."""
     d = evaluate("*1", "*4", "codeine").to_dict()
     assert set(d) == {"phenotype", "activity_score", "level", "alerts", "alternatives"}
-    assert set(d["alerts"][0]) == {"code", "level", "title", "message", "source"}
+    assert set(d["alerts"][0]) == {"code", "level", "title", "message",
+                                   "source", "justification"}
 
 
 def test_medicament_insensible_a_la_casse():

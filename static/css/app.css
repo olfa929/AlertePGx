@@ -241,6 +241,33 @@ button{font:inherit;color:inherit;cursor:pointer;border:none;background:none}
 .alert p{margin-top:10px;font-size:16px;line-height:1.5}
 .alert .src{margin-top:10px;font-size:12.5px;color:var(--ink-3);font-style:italic}
 
+/* ---------- justification détaillée ---------- */
+.just{margin-top:12px;border-top:1px solid var(--hair)}
+.just>summary{list-style:none;cursor:pointer;padding:9px 0 0;
+  font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.14em;
+  color:var(--navy);display:flex;align-items:center;gap:8px}
+.just>summary::-webkit-details-marker{display:none}
+.just>summary::before{content:"▸";font-size:13px;transition:none}
+.just[open]>summary::before{content:"▾"}
+.just>summary:hover{color:var(--rouge)}
+.just-body{padding:4px 0 10px}
+.just-body h4{font-size:10.5px;font-weight:700;text-transform:uppercase;
+  letter-spacing:.15em;color:var(--ink-3);margin:18px 0 8px;
+  padding-bottom:5px;border-bottom:1px solid var(--hair)}
+.just-body>p{font-size:15.5px;line-height:1.58;text-align:justify;hyphens:auto}
+.just-tbl{font-size:14px}
+.just-tbl th{background:var(--ink-2)}
+.just-conduite{margin:0;padding-left:22px}
+.just-conduite li{font-size:15px;line-height:1.5;padding:3px 0}
+.just-refs{margin:0;padding:0;list-style:none}
+.just-refs li{font-size:13.5px;line-height:1.5;padding:8px 0;
+  border-bottom:1px solid var(--hair);text-indent:-18px;padding-left:18px}
+.just-refs li:last-child{border-bottom:none}
+.just-refs .pill{margin-right:7px;text-indent:0}
+.just-refs a{font-family:var(--mono);font-size:12px;font-weight:700;
+  color:var(--navy);text-decoration:underline;white-space:nowrap}
+.just-refs a:hover{color:var(--rouge)}
+
 /* ---------- choix de molécule ---------- */
 .drugs{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));
   border-top:1px solid var(--rule-2);border-left:1px solid var(--rule-2)}
