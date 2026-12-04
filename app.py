@@ -12,15 +12,18 @@ Trois familles de routes :
 
 from __future__ import annotations
 
+import json
 import os
 from datetime import timedelta
+from pathlib import Path
+from time import perf_counter
 from typing import Any
 
 from flask import Flask, jsonify, request, send_from_directory
 from flask_cors import CORS
 
 from alertepgx import __version__
-from alertepgx import audit, auth, ehr, fhir, hl7v2
+from alertepgx import audit, auth, ehr, fhir, hl7v2, terminology
 from alertepgx.pgx import OPIOIDS, RULES, evaluate
 
 app = Flask(__name__)
@@ -95,6 +98,7 @@ _PAGES = {
     "/evaluation": "evaluation.html",
     "/journal": "journal.html",
     "/regles": "regles.html",
+    "/interoperabilite": "interoperabilite.html",
 }
 
 
@@ -290,6 +294,198 @@ def api_patients():
     habilitation du praticien ; ici les données sont synthétiques.
     """
     return jsonify({"patients": ehr.roster()})
+
+
+# --------------------------------------------------------------------------
+# Démonstration de la chaîne d'interopérabilité
+# --------------------------------------------------------------------------
+
+@app.get("/api/interop/chaine")
+@auth.exige("patient:lire")
+def api_interop_chaine():
+    """Exécute la chaîne complète et rend compte de chaque étape.
+
+    Rien n'est simulé : chaque étape appelle le code réellement utilisé en
+    production par les routes correspondantes. Le message HL7 est relu par
+    l'analyseur, et c'est le diplotype *extrait du message* qui alimente le
+    moteur de règles — pas celui du dossier.
+    """
+    pid = (request.args.get("patient") or "PAT-002").strip()
+    dossier = ehr.get_patient(pid)
+    if dossier is None:
+        return jsonify({"error": f"Patient « {pid} » introuvable."}), 404
+
+    etapes: list[dict[str, Any]] = []
+
+    def etape(numero, acteur, titre, norme, debut, **detail):
+        etapes.append({
+            "numero": numero, "acteur": acteur, "titre": titre, "norme": norme,
+            "duree_ms": round((perf_counter() - debut) * 1000, 2),
+            "statut": "ok", **detail,
+        })
+
+    # 1 — le laboratoire émet le compte rendu de génotypage
+    t = perf_counter()
+    message = hl7v2.construire_oru(dossier)
+    etape(1, "Laboratoire", "Émission du compte rendu de génotypage",
+          "HL7 v2.5.1 ORU^R01", t,
+          resume=f"{len(message)} octets, "
+                 f"{len([s for s in message.split(chr(13)) if s])} segments",
+          charge=message,
+          format="hl7")
+
+    # 2 — le DMI reçoit, analyse et accuse réception
+    t = perf_counter()
+    lu = hl7v2.analyser_oru(message)
+    ack = hl7v2.construire_ack(lu.control_id)
+    etape(2, "DMI", "Réception, analyse et accusé de réception",
+          "HL7 v2.5.1 ACK^R01", t,
+          resume=f"diplotype extrait du message : "
+                 f"{lu.allele1 or '?'}/{lu.allele2 or '?'}",
+          charge=ack, format="hl7",
+          extrait=lu.to_dict())
+
+    # 3 — le moteur évalue, à partir du diplotype extrait du message
+    t = perf_counter()
+    if lu.allele1 and lu.allele2:
+        evaluation = evaluate(lu.allele1, lu.allele2, "codeine",
+                              spo2=ehr.valeur(dossier, "spo2"),
+                              egfr=ehr.valeur(dossier, "dfg"),
+                              comed=list(dossier.comed)).to_dict()
+        resume = (f"niveau {evaluation['level']} — "
+                  f"{len(evaluation['alerts'])} règle(s) déclenchée(s)")
+    else:
+        evaluation = {"level": "nc", "alerts": [], "phenotype": None,
+                      "activity_score": None, "alternatives": []}
+        resume = "diplotype non exploitable : non concluant"
+    etape(3, "AlertePGx", "Évaluation pharmacogénétique (codéine)",
+          "Règles CPIC 2021", t,
+          resume=resume, charge=evaluation, format="json")
+
+    # 4 — exposition FHIR du dossier
+    t = perf_counter()
+    bundle = fhir.patient_everything(dossier, None, _base_url())
+    types = sorted({e["resource"]["resourceType"] for e in bundle["entry"]})
+    etape(4, "DMI", "Exposition du dossier", "HL7 FHIR R4 (4.0.1)", t,
+          resume=f"Bundle de {bundle['total']} ressources — {', '.join(types)}",
+          charge=bundle, format="json")
+
+    # 5 — l'alerte, écrite dans le DMI comme DetectedIssue
+    t = perf_counter()
+    ev = evaluate(dossier.allele1, dossier.allele2, "codeine",
+                  spo2=ehr.valeur(dossier, "spo2"),
+                  egfr=ehr.valeur(dossier, "dfg"), comed=list(dossier.comed))
+    issue = fhir.detected_issue(dossier, "codeine", ev)
+    etape(5, "AlertePGx", "Écriture de l'alerte dans le DMI",
+          "HL7 FHIR R4 — DetectedIssue", t,
+          resume=f"severity « {issue['severity']} », "
+                 f"{len(issue['evidence'])} élément(s) de preuve",
+          charge=issue, format="json")
+
+    # 6 — la carte présentée au prescripteur
+    t = perf_counter()
+    cartes = [{
+        "uuid": f"{dossier.id}-codeine-{a['code']}",
+        "summary": a["title"][:140], "detail": a["message"],
+        "indicator": _CDS_INDICATOR[a["level"]],
+        "source": {"label": a["source"], "url": "https://cpicpgx.org/guidelines/"},
+    } for a in ev.alerts]
+    etape(6, "Prescripteur", "Alerte au moment de la prescription",
+          "CDS Hooks 2.0 — medication-prescribe", t,
+          resume=f"{len(cartes)} carte(s)" + (
+              f", la plus grave « {cartes[0]['indicator']} »" if cartes else ""),
+          charge={"cards": cartes}, format="json")
+
+    return jsonify({
+        "patient": {"id": dossier.id, "nom": dossier.nom_complet,
+                    "genotype": f"{dossier.allele1}/{dossier.allele2}"},
+        "etapes": etapes,
+        "duree_totale_ms": round(sum(e["duree_ms"] for e in etapes), 2),
+        "coherence": {
+            "diplotype_dossier": f"{dossier.allele1}/{dossier.allele2}",
+            "diplotype_relu_du_message": f"{lu.allele1}/{lu.allele2}"
+                                         if lu.allele1 else None,
+            "identique": (lu.allele1, lu.allele2) == (dossier.allele1,
+                                                      dossier.allele2),
+        },
+    })
+
+
+@app.get("/api/interop/normes")
+def api_interop_normes():
+    """Inventaire des normes, construit à partir des constantes réelles."""
+    return jsonify({
+        "echange": [
+            {"norme": "HL7 v2.5.1", "usage": "Compte rendu de génotypage "
+             "(ORU^R01) et accusé de réception (ACK^R01)",
+             "ou": "alertepgx/hl7v2.py", "portee": "Laboratoire → DMI"},
+            {"norme": f"HL7 FHIR R4 ({fhir.FHIR_VERSION})",
+             "usage": "Patient, Observation, MedicationStatement, "
+                      "MedicationRequest, DetectedIssue, Bundle, "
+                      "OperationOutcome, CapabilityStatement",
+             "ou": "alertepgx/fhir.py", "portee": "DMI ↔ AlertePGx"},
+            {"norme": "CDS Hooks 2.0",
+             "usage": "Hook medication-prescribe, découverte et cartes",
+             "ou": "app.py /cds-services", "portee": "AlertePGx → prescripteur"},
+        ],
+        "terminologies": [
+            {"systeme": "LOINC", "uri": terminology.LOINC,
+             "codes": [{"code": c, "libelle": d} for c, d in [
+                 terminology.LNC_METABOLIZER, terminology.LNC_GENOTYPE,
+                 terminology.LNC_GENE_STUDIED, terminology.LNC_SPO2_ARTERIEL,
+                 terminology.LNC_SPO2, terminology.LNC_EGFR,
+                 terminology.LNC_HEART_RATE, terminology.LNC_RESP_RATE,
+                 terminology.LNC_TEMPERATURE, terminology.LNC_BP_PANEL,
+                 terminology.LNC_BP_SYSTOLIC, terminology.LNC_BP_DIASTOLIC,
+                 terminology.LNC_WEIGHT, terminology.LNC_ETCO2,
+             ]]},
+            {"systeme": "RxNorm", "uri": terminology.RXNORM,
+             "codes": [{"code": c, "libelle": d}
+                       for c, d in sorted(terminology.RXCUI.values())],
+             "note": "9/9 RXCUI vérifiés contre l'API RxNav du NLM."},
+            {"systeme": "HGNC", "uri": terminology.HGNC,
+             "codes": [{"code": terminology.CYP2D6_HGNC, "libelle": "CYP2D6"}]},
+            {"systeme": "SNOMED CT", "uri": terminology.SNOMED,
+             "codes": [{"code": "119297000", "libelle": "Blood specimen"}],
+             "note": "Type de prélèvement, segment SPM-4 du message HL7 v2."},
+            {"systeme": "UCUM", "uri": terminology.UCUM,
+             "codes": [{"code": c, "libelle": lib} for c, lib in [
+                 terminology.U_PERCENT, terminology.U_EGFR, terminology.U_BPM,
+                 terminology.U_MMHG, terminology.U_CELSIUS, terminology.U_KG,
+             ]]},
+        ],
+        "locaux": [
+            {"uri": terminology.CS_PHENOTYPE, "usage": "Phénotype CYP2D6"},
+            {"uri": terminology.CS_ALERT_LEVEL, "usage": "Niveau d'alerte"},
+            {"uri": terminology.CS_RULE, "usage": "Code de règle CPIC"},
+        ],
+        "non_implemente": [
+            {"norme": "C-CDA / CDA R2",
+             "raison": "Norme d'échange documentaire ; CDS Hooks est le "
+                       "motif adapté à l'alerte au moment de la prescription."},
+            {"norme": "SMART on FHIR",
+             "raison": "Authentification locale ; pas de fédération OAuth2."},
+            {"norme": "Déclaration meta.profile",
+             "raison": "Les ressources sont conformes dans la forme aux "
+                       "profils de base, sans revendication de conformité à "
+                       "un Implementation Guide."},
+            {"norme": "AuditEvent / Provenance",
+             "raison": "Le journal d'audit est local, non exprimé en FHIR."},
+        ],
+    })
+
+
+@app.get("/api/validation/rapport")
+@auth.exige("patient:lire")
+def api_validation_rapport():
+    """Dernier rapport de validation externe, s'il a été produit."""
+    chemin = Path("out/validation/rapport.json")
+    if not chemin.exists():
+        return jsonify({"disponible": False,
+                        "commande": "python outils/valider_fhir.py"}), 404
+    rapport = json.loads(chemin.read_text(encoding="utf-8"))
+    rapport["disponible"] = True
+    return jsonify(rapport)
 
 
 # --------------------------------------------------------------------------

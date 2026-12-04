@@ -88,10 +88,11 @@ export function joursRestants(iso) {
 }
 
 const PAGES = [
-  ['/',          'Tableau de bord'],
-  ['/patients',  'Patients'],
-  ['/journal',   'Journal'],
-  ['/regles',    'Règles CPIC'],
+  ['/',                 'Tableau de bord'],
+  ['/patients',         'Patients'],
+  ['/journal',          'Journal'],
+  ['/regles',           'Règles CPIC'],
+  ['/interoperabilite', 'Interopérabilité'],
 ];
 
 /** En-tête institutionnel + onglets, injectés dans #nav de chaque page. */

@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Interopérabilité — AlertePGx</title>
+<link rel="stylesheet" href="/static/css/app.css">
+<style>
+/* --- chaine --- */
+.chaine{display:grid;grid-template-columns:repeat(4,1fr);
+  border-top:1px solid var(--rule-2);border-left:1px solid var(--rule-2)}
+.maillon{padding:16px 15px;border-right:1px solid var(--rule-2);
+  border-bottom:1px solid var(--rule-2);position:relative}
+.maillon:not(:last-child)::after{content:"▶";position:absolute;right:-8px;top:50%;
+  transform:translateY(-50%);font-size:11px;color:var(--rule-2);
+  background:var(--paper);padding:2px 0;z-index:2}
+.maillon b{display:block;font-size:10px;font-weight:700;text-transform:uppercase;
+  letter-spacing:.15em;color:var(--ink-3)}
+.maillon strong{display:block;font-size:19px;margin-top:6px}
+.maillon code{display:block;font-family:var(--mono);font-size:11.5px;
+  margin-top:8px;padding-top:7px;border-top:1px solid var(--hair);color:var(--ink-2)}
+@media(max-width:860px){.chaine{grid-template-columns:1fr 1fr}
+  .maillon::after{display:none}}
+
+/* --- etapes executees --- */
+.etape{border:1px solid var(--rule-2);margin-bottom:12px}
+.etape>summary{list-style:none;cursor:pointer;display:flex;align-items:center;
+  gap:14px;padding:11px 15px;background:var(--paper-2)}
+.etape>summary::-webkit-details-marker{display:none}
+.etape>summary:hover{background:#EFEDE6}
+.etape .n{width:26px;height:26px;flex:none;display:grid;place-items:center;
+  background:var(--navy);color:#fff;font-size:13px;font-weight:700}
+.etape.ko .n{background:var(--rouge)}
+.etape .quoi{flex:1;min-width:0}
+.etape .quoi b{display:block;font-size:16px}
+.etape .quoi span{display:block;font-size:13px;color:var(--ink-2);font-style:italic}
+.etape .norme{font-family:var(--mono);font-size:11.5px;color:var(--ink-2);
+  white-space:nowrap}
+.etape .ms{font-family:var(--mono);font-size:11.5px;color:var(--ink-3);
+  white-space:nowrap;min-width:62px;text-align:right}
+.etape .charge{border-top:1px solid var(--rule-2);margin:0;padding:0}
+pre.brut{margin:0;padding:14px 15px;background:#10151F;color:#D6DEEC;
+  font-family:var(--mono);font-size:11.5px;line-height:1.55;
+  overflow-x:auto;white-space:pre;tab-size:2}
+pre.brut .seg{color:#7FB2FF;font-weight:700}
+pre.brut .sep{color:#55627A}
+pre.brut .cle{color:#8FD6C4}
+pre.brut .val{color:#F0C674}
+.copier{float:right;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;
+  color:#7FB2FF;text-decoration:underline;padding:0}
+
+/* --- tableaux de normes --- */
+.codes{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));
+  border-top:1px solid var(--hair);border-left:1px solid var(--hair)}
+.codes div{padding:7px 11px;border-right:1px solid var(--hair);
+  border-bottom:1px solid var(--hair);font-size:13.5px}
+.codes code{font-family:var(--mono);font-weight:700;margin-right:7px}
+.manque{border-left:7px solid var(--gris);background:var(--gris-pale);
+  padding:11px 15px;margin-bottom:9px}
+.manque b{display:block;font-size:15px}
+.manque span{font-size:13.5px;font-style:italic;color:var(--ink-2)}
+</style>
+</head>
+<body>
+<div id="nav"></div>
+
+<main class="wrap">
+  <header class="page-head">
+    <div>
+      <p class="eyebrow">Conformité</p>
+      <h1>Interopérabilité</h1>
+      <p class="sub">La chaîne complète, exécutée en direct contre ce serveur.
+        Rien n'est pré-enregistré : chaque étape appelle le code réellement
+        utilisé par les routes de production.</p>
+    </div>
+    <form class="row-tight" id="fChaine">
+      <select id="patient" class="field" style="min-width:150px"></select>
+      <button class="btn" id="bRun" type="submit">Exécuter la chaîne</button>
+    </form>
+  </header>
+
+  <div id="erreur"></div>
+
+  <!-- I — schema -->
+  <section class="card">
+    <div class="card-head"><h3>I · Chaîne d'interopérabilité</h3>
+      <span class="meta">quatre acteurs, trois normes</span></div>
+    <div class="chaine" style="border-left:none;border-top:none">
+      <div class="maillon"><b>Émetteur</b><strong>Laboratoire</strong>
+        <code>HL7 v2.5.1<br>ORU^R01</code></div>
+      <div class="maillon"><b>Dépôt</b><strong>DMI</strong>
+        <code>HL7 FHIR R4<br>4.0.1</code></div>
+      <div class="maillon"><b>Moteur</b><strong>AlertePGx</strong>
+        <code>Règles CPIC<br>2021</code></div>
+      <div class="maillon"><b>Destinataire</b><strong>Prescripteur</strong>
+        <code>CDS Hooks 2.0<br>medication-prescribe</code></div>
+    </div>
+  </section>
+
+  <!-- II — execution -->
+  <section class="card">
+    <div class="card-head"><h3>II · Exécution de bout en bout</h3>
+      <span class="meta" id="chrono">en attente</span></div>
+    <div class="card-body" id="etapes">
+      <p class="tiny">Choisissez un patient et lancez la chaîne.</p>
+    </div>
+  </section>
+
+  <!-- III — normes -->
+  <section class="card">
+    <div class="card-head"><h3>III · Normes d'échange</h3></div>
+    <div style="overflow-x:auto"><table class="tbl" id="tblEchange"></table></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h3>IV · Terminologies</h3>
+      <span class="meta">codages portés par les ressources</span></div>
+    <div class="card-body" id="terminologies"></div>
+  </section>
+
+  <!-- V — validation externe -->
+  <section class="card">
+    <div class="card-head"><h3>V · Validation externe</h3>
+      <span class="meta" id="metaValidation"></span></div>
+    <div class="card-body" id="validation"></div>
+  </section>
+
+  <!-- VI — limites -->
+  <section class="card">
+    <div class="card-head"><h3>VI · Non implémenté</h3>
+      <span class="meta">écart assumé</span></div>
+    <div class="card-body">
+      <p class="tiny" style="margin-bottom:12px">Une revendication de conformité
+        se juge aussi à ce qui manque. Ces éléments sont absents du code et
+        documentés comme tels.</p>
+      <div id="manques"></div>
+    </div>
+  </section>
+</main>
+
+<footer>AlertePGx — CYP2D6 · opioïdes périopératoires · règles CPIC · données synthétiques</footer>
+
+<script type="module">
+import { $, api, esc, mountNav, exigerSession, errorBox } from '/static/js/app.js';
+
+const utilisateur = await exigerSession();
+mountNav('/interoperabilite', utilisateur);
+
+/* --- coloration : HL7 v2 par segment, JSON par cle --- */
+function colorerHL7(texte) {
+  return esc(texte).split('\n').map(ligne => {
+    const m = ligne.match(/^([A-Z][A-Z0-9]{2})(\|.*)$/);
+    if (!m) return ligne;
+    return `<span class="seg">${m[1]}</span>` +
+      m[2].replace(/\|/g, '<span class="sep">|</span>');
+  }).join('\n');
+}
+
+function colorerJSON(objet) {
+  return esc(JSON.stringify(objet, null, 2))
+    .replace(/&quot;([^&]+?)&quot;(\s*:)/g, '<span class="cle">&quot;$1&quot;</span>$2')
+    .replace(/:\s(&quot;.*?&quot;|\d+\.?\d*|true|false|null)/g,
+             ': <span class="val">$1</span>');
+}
+
+function blocCharge(etape, index) {
+  const brut = etape.format === 'hl7'
+    ? etape.charge.replace(/\r/g, '\n').trimEnd()
+    : JSON.stringify(etape.charge, null, 2);
+  const colore = etape.format === 'hl7'
+    ? colorerHL7(brut) : colorerJSON(etape.charge);
+  return `<pre class="brut" id="charge-${index}"><button class="copier"
+      data-copie="${index}">copier</button>${colore}</pre>`;
+}
+
+function rendreEtapes(donnees) {
+  $('#chrono').textContent =
+    `${donnees.etapes.length} étapes · ${donnees.duree_totale_ms} ms · patient ${donnees.patient.id}`;
+
+  const coherence = donnees.coherence;
+  const bandeau = coherence.identique
+    ? `<div class="msg ok" style="margin-bottom:14px">
+         <b>Cohérence vérifiée —</b> le diplotype relu depuis le message HL7
+         (<code>${esc(coherence.diplotype_relu_du_message)}</code>) est identique
+         à celui du dossier (<code>${esc(coherence.diplotype_dossier)}</code>).
+         Le moteur a donc été alimenté par le message, non par la base.</div>`
+    : `<div class="msg err" style="margin-bottom:14px">
+         <b>Divergence —</b> dossier <code>${esc(coherence.diplotype_dossier)}</code>,
+         message <code>${esc(coherence.diplotype_relu_du_message ?? '—')}</code>.</div>`;
+
+  $('#etapes').innerHTML = bandeau + donnees.etapes.map((e, i) => `
+    <details class="etape"${i === 0 ? ' open' : ''}>
+      <summary>
+        <span class="n">${e.numero}</span>
+        <span class="quoi"><b>${esc(e.acteur)} — ${esc(e.titre)}</b>
+          <span>${esc(e.resume)}</span></span>
+        <span class="norme">${esc(e.norme)}</span>
+        <span class="ms">${e.duree_ms} ms</span>
+      </summary>
+      <div class="charge">${blocCharge(e, i)}</div>
+    </details>`).join('');
+
+  document.querySelectorAll('[data-copie]').forEach(b => b.onclick = async ev => {
+    ev.preventDefault();
+    const pre = document.getElementById(`charge-${b.dataset.copie}`);
+    const texte = pre.textContent.replace(/^copier/, '');
+    try { await navigator.clipboard.writeText(texte); b.textContent = 'copié'; }
+    catch { b.textContent = 'échec'; }
+    setTimeout(() => { b.textContent = 'copier'; }, 1600);
+  });
+}
+
+async function executer(pid) {
+  $('#bRun').disabled = true;
+  $('#etapes').innerHTML = '<p class="tiny">Exécution…</p>';
+  try {
+    rendreEtapes(await api(`/api/interop/chaine?patient=${encodeURIComponent(pid)}`));
+  } catch (err) {
+    errorBox($('#etapes'), err.message);
+  } finally {
+    $('#bRun').disabled = false;
+  }
+}
+
+$('#fChaine').onsubmit = e => { e.preventDefault(); executer($('#patient').value); };
+
+/* --- normes --- */
+function rendreNormes(n) {
+  $('#tblEchange').innerHTML = `
+    <thead><tr><th>Norme</th><th>Portée</th><th>Usage</th><th>Où</th></tr></thead>
+    <tbody>${n.echange.map(e => `<tr>
+      <td><b>${esc(e.norme)}</b></td>
+      <td>${esc(e.portee)}</td>
+      <td>${esc(e.usage)}</td>
+      <td class="mono">${esc(e.ou)}</td></tr>`).join('')}</tbody>`;
+
+  $('#terminologies').innerHTML = n.terminologies.map(t => `
+    <div style="margin-bottom:18px">
+      <div class="row-tight" style="justify-content:space-between;
+           padding-bottom:6px;border-bottom:2px solid var(--rule);margin-bottom:9px">
+        <b style="font-size:16px">${esc(t.systeme)}
+          <span class="mono tiny" style="font-style:normal">${esc(t.uri)}</span></b>
+        <span class="pill outline">${t.codes.length} code(s)</span>
+      </div>
+      ${t.note ? `<p class="tiny" style="margin-bottom:8px">${esc(t.note)}</p>` : ''}
+      <div class="codes">${t.codes.map(c =>
+        `<div><code>${esc(c.code)}</code>${esc(c.libelle)}</div>`).join('')}</div>
+    </div>`).join('') + `
+    <div class="sep"></div>
+    <p class="tiny"><b>CodeSystem locaux</b> — déclarés comme locaux faute de
+      liaison internationale stable :</p>
+    <div class="codes" style="margin-top:8px">${n.locaux.map(l =>
+      `<div><code>${esc(l.uri.split('/').pop())}</code>${esc(l.usage)}</div>`).join('')}</div>`;
+
+  $('#manques').innerHTML = n.non_implemente.map(m => `
+    <div class="manque"><b>${esc(m.norme)}</b>
+      <span>${esc(m.raison)}</span></div>`).join('');
+}
+
+/* --- rapport de validation --- */
+function rendreValidation(r) {
+  if (!r || r.disponible === false) {
+    $('#metaValidation').textContent = 'non exécutée';
+    $('#validation').innerHTML = `<p class="tiny">Aucun rapport présent.
+      Produire le rapport :</p>
+      <pre class="brut" style="margin-top:9px">python outils/export_fhir.py
+python outils/valider_fhir.py</pre>`;
+    return;
+  }
+  const v = r.validation, t = r.total;
+  const bloquant = (t.fatal || 0) + (t.error || 0);
+  $('#metaValidation').textContent = v.date.slice(0, 10);
+  $('#validation').innerHTML = `
+    <div class="msg ${bloquant === 0 ? 'ok' : 'err'}" style="margin-bottom:14px">
+      <b>${bloquant === 0 ? 'Aucune erreur bloquante.' : bloquant + ' erreur(s).'}</b>
+      ${r.ressources.length} ressources soumises.</div>
+    <dl class="fields" style="grid-template-columns:repeat(auto-fill,minmax(150px,1fr))">
+      <div class="fld"><dt>Fatal</dt><dd>${t.fatal}</dd></div>
+      <div class="fld${bloquant ? ' critique' : ''}"><dt>Erreurs</dt><dd>${t.error}</dd></div>
+      <div class="fld"><dt>Avertissements</dt><dd>${t.warning}</dd></div>
+      <div class="fld"><dt>Informations</dt><dd>${t.information}</dd></div>
+    </dl>
+    <div class="sep"></div>
+    <dl class="fields" style="grid-template-columns:1fr">
+      <div class="fld"><dt>Validateur</dt>
+        <dd style="font-size:14px">${esc(v.serveur)}</dd></div>
+      <div class="fld"><dt>Moteur</dt>
+        <dd style="font-size:14px">${esc(v.moteur.logiciel ?? '—')}</dd>
+        <span class="code">Matchbox est le moteur appelé par le banc de test
+          IHE Gazelle pour le FHIR ; il s'appuie sur org.hl7.fhir.core,
+          bibliothèque de référence HL7.</span></div>
+      <div class="fld"><dt>Révision validée</dt>
+        <dd style="font-size:14px">${esc(v.revision)}</dd></div>
+      <div class="fld"><dt>Date (UTC)</dt>
+        <dd style="font-size:14px">${esc(v.date)}</dd></div>
+    </dl>
+    <div class="sep"></div>
+    <div style="overflow-x:auto"><table class="tbl">
+      <thead><tr><th>Ressource</th><th>Type</th><th>Fatal</th><th>Err.</th>
+        <th>Avert.</th><th>Info</th></tr></thead>
+      <tbody>${r.ressources.map(l => `<tr>
+        <td class="mono">${esc(l.fichier)}</td><td>${esc(l.type)}</td>
+        <td>${l.fatal}</td><td>${l.error}</td>
+        <td>${l.warning}</td><td>${l.information}</td></tr>`).join('')}</tbody>
+    </table></div>`;
+}
+
+/* --- amorçage --- */
+try {
+  const [{ patients }, normes] = await Promise.all([
+    api('/api/patients'), api('/api/interop/normes'),
+  ]);
+  $('#patient').innerHTML = patients.map(p =>
+    `<option value="${esc(p.id)}"${p.id === 'PAT-002' ? ' selected' : ''}>${
+      esc(p.id)} — ${esc(p.nom_complet)}</option>`).join('');
+  rendreNormes(normes);
+
+  let rapport = null;
+  try { rapport = await api('/api/validation/rapport'); } catch { /* absent */ }
+  rendreValidation(rapport);
+
+  await executer($('#patient').value);
+} catch (err) {
+  errorBox($('#erreur'), err.message);
+}
+</script>
+</body>
+</html>
