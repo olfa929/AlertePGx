@@ -1,0 +1,382 @@
+"""AlertePGx — serveur Flask.
+
+Trois familles de routes :
+
+  /api/...          contrat historique consommé par le frontend Lovable
+                    (ne pas renommer les champs : le frontend en dépend)
+  /fhir/...         connecteur HL7 FHIR R4 (Patient, Observation,
+                    MedicationRequest, DetectedIssue)
+  /cds-services/... CDS Hooks 2.0 — pour un déclenchement depuis le DMI
+                    au moment de la prescription
+
+Démonstrateur éducatif : ne constitue pas un avis médical.
+"""
+
+from __future__ import annotations
+
+import os
+from typing import Any
+
+from flask import Flask, jsonify, request
+from flask_cors import CORS
+
+from alertepgx import DISCLAIMER, __version__
+from alertepgx import audit, ehr, fhir
+from alertepgx.pgx import OPIOIDS, RULES, evaluate
+
+app = Flask(__name__)
+
+# Origines autorisées : le frontend Lovable en développement, puis le DMI.
+_origins = os.environ.get("ALERTEPGX_CORS_ORIGINS", "*")
+CORS(
+    app,
+    resources={r"/api/*": {"origins": _origins},
+               r"/fhir/*": {"origins": _origins},
+               r"/cds-services/*": {"origins": _origins}},
+    allow_headers=["Content-Type", "Authorization", "ngrok-skip-browser-warning"],
+)
+
+audit.init_db()
+
+FHIR_JSON = "application/fhir+json"
+
+
+def _base_url() -> str:
+    return request.url_root.rstrip("/") + "/fhir"
+
+
+def _fhir_response(resource: dict[str, Any], status: int = 200):
+    response = jsonify(resource)
+    response.status_code = status
+    response.headers["Content-Type"] = FHIR_JSON
+    return response
+
+
+def _json_body() -> dict[str, Any]:
+    body = request.get_json(silent=True)
+    return body if isinstance(body, dict) else {}
+
+
+def _number(value: Any) -> float | None:
+    if value is None or value == "":
+        return None
+    try:
+        return float(str(value).replace(",", "."))
+    except (TypeError, ValueError):
+        return None
+
+
+def _as_list(value: Any) -> list[str]:
+    if isinstance(value, list):
+        return [str(v).strip() for v in value if str(v).strip()]
+    if isinstance(value, str):
+        return [p.strip() for p in value.replace(";", ",").split(",") if p.strip()]
+    return []
+
+
+# --------------------------------------------------------------------------
+# Service
+# --------------------------------------------------------------------------
+
+@app.get("/health")
+def health():
+    return jsonify({
+        "status": "ok",
+        "service": "AlertePGx",
+        "version": __version__,
+        "fhir": fhir.FHIR_VERSION,
+        "avertissement": DISCLAIMER,
+    })
+
+
+@app.get("/api/drugs")
+def drugs():
+    """Liste déroulante du formulaire de prescription."""
+    return jsonify({"drugs": list(OPIOIDS)})
+
+
+@app.get("/api/rules")
+def rules():
+    """Table de règles exposée telle quelle : elle doit rester auditable."""
+    return jsonify({
+        "rules": [
+            {"code": r.code, "level": r.level, "title": r.title,
+             "message": r.message, "source": r.source}
+            for r in RULES
+        ],
+        "avertissement": DISCLAIMER,
+    })
+
+
+# --------------------------------------------------------------------------
+# Contrat historique (frontend Lovable) — champs à ne pas renommer
+# --------------------------------------------------------------------------
+
+@app.get("/api/patient/<pid>")
+def api_patient(pid: str):
+    dossier = ehr.get_patient(pid)
+    if dossier is None:
+        return jsonify({"error": f"Patient « {pid} » introuvable."}), 404
+    return jsonify({
+        "id": dossier.id,
+        "name": dossier.nom_complet,
+        "age": dossier.age,
+        "allele1": dossier.allele1,
+        "allele2": dossier.allele2,
+        "comed": list(dossier.comed),
+        # Pré-remplissage depuis le moniteur : l'anesthésiste peut corriger.
+        "spo2": ehr.valeur(dossier, "spo2"),
+        "dfg": ehr.valeur(dossier, "dfg"),
+    })
+
+
+@app.post("/api/evaluate")
+def api_evaluate():
+    body = _json_body()
+    allele1 = str(body.get("allele1", "")).strip()
+    allele2 = str(body.get("allele2", "")).strip()
+    drug = str(body.get("drug", "")).strip()
+    if not allele1 or not allele2 or not drug:
+        return jsonify({"error": "allele1, allele2 et drug sont obligatoires."}), 400
+
+    result = evaluate(
+        allele1, allele2, drug,
+        spo2=_number(body.get("spo2")),
+        egfr=_number(body.get("dfg", body.get("egfr"))),
+        comed=_as_list(body.get("comed")),
+    )
+    payload = result.to_dict()
+    payload["avertissement"] = DISCLAIMER
+    return jsonify(payload)
+
+
+@app.post("/api/save_result")
+def api_save_result():
+    """Trace l'évaluation dans le journal d'audit (aucune donnée de santé)."""
+    body = _json_body()
+    pid = str(body.get("pid", "")).strip()
+    result = body.get("result")
+    if not pid or not isinstance(result, dict):
+        return jsonify({"error": "pid et result sont obligatoires."}), 400
+
+    alerts = result.get("alerts") if isinstance(result.get("alerts"), list) else []
+    entry_id = audit.log_alert(
+        patient_id=pid,
+        drug=str(body.get("drug", result.get("drug", "non precise"))),
+        level=str(result.get("level", "nc")),
+        rule_codes=[str(a.get("code")) for a in alerts if isinstance(a, dict)],
+        practitioner=body.get("practitioner"),
+        decision=body.get("decision"),
+    )
+    return jsonify({"saved": True, "entry_id": entry_id,
+                    "message": "Résultat enregistré dans le DMI"})
+
+
+@app.post("/api/decision")
+def api_decision():
+    """L'anesthésiste accepte ou outrepasse l'alerte : indicateur clé d'usage."""
+    body = _json_body()
+    entry_id = body.get("entry_id")
+    decision = str(body.get("decision", "")).strip().lower()
+    if decision not in ("acceptee", "outrepassee"):
+        return jsonify({"error": "decision doit valoir « acceptee » ou « outrepassee »."}), 400
+    if not isinstance(entry_id, int):
+        return jsonify({"error": "entry_id (entier) est obligatoire."}), 400
+    if not audit.set_decision(entry_id, decision):
+        return jsonify({"error": "Entrée de journal introuvable."}), 404
+    return jsonify({"updated": True})
+
+
+@app.get("/api/audit/stats")
+def api_audit_stats():
+    return jsonify(audit.stats())
+
+
+# --------------------------------------------------------------------------
+# Dossier annoté : ce que l'anesthésiste doit voir avant l'induction
+# --------------------------------------------------------------------------
+
+@app.get("/api/dossier/<pid>")
+def api_dossier(pid: str):
+    dossier = ehr.get_patient(pid)
+    if dossier is None:
+        return jsonify({"error": f"Patient « {pid} » introuvable."}), 404
+    return jsonify(ehr.dossier_resume(dossier))
+
+
+# --------------------------------------------------------------------------
+# Connecteur HL7 FHIR R4
+# --------------------------------------------------------------------------
+
+@app.get("/fhir/metadata")
+def fhir_metadata():
+    """CapabilityStatement : ce que ce serveur sait faire."""
+    def rest_resource(rtype, interactions, operations=None):
+        entry: dict[str, Any] = {
+            "type": rtype,
+            "interaction": [{"code": i} for i in interactions],
+        }
+        if operations:
+            entry["operation"] = operations
+        return entry
+
+    return _fhir_response({
+        "resourceType": "CapabilityStatement",
+        "status": "active",
+        "date": fhir._now(),
+        "publisher": "AlertePGx",
+        "kind": "instance",
+        "software": {"name": "AlertePGx", "version": __version__},
+        "fhirVersion": fhir.FHIR_VERSION,
+        "format": ["json"],
+        "rest": [{
+            "mode": "server",
+            "documentation": DISCLAIMER,
+            "resource": [
+                rest_resource("Patient", ["read"], [
+                    {"name": "everything",
+                     "definition": "http://hl7.org/fhir/OperationDefinition/Patient-everything"}
+                ]),
+                rest_resource("Observation", ["read", "search-type"]),
+                rest_resource("MedicationStatement", ["search-type"]),
+                rest_resource("DetectedIssue", ["create"]),
+            ],
+            "operation": [{"name": "pgx-evaluate",
+                           "definition": "https://alertepgx.tn/OperationDefinition/pgx-evaluate"}],
+        }],
+    })
+
+
+@app.get("/fhir/Patient/<pid>")
+def fhir_patient(pid: str):
+    dossier = ehr.get_patient(pid)
+    if dossier is None:
+        return _fhir_response(
+            fhir.operation_outcome("error", "not-found", f"Patient/{pid} introuvable."), 404)
+    return _fhir_response(fhir.patient_resource(dossier))
+
+
+@app.get("/fhir/Patient/<pid>/$everything")
+def fhir_patient_everything(pid: str):
+    dossier = ehr.get_patient(pid)
+    if dossier is None:
+        return _fhir_response(
+            fhir.operation_outcome("error", "not-found", f"Patient/{pid} introuvable."), 404)
+    result = evaluate(dossier.allele1, dossier.allele2, "codeine")
+    return _fhir_response(fhir.patient_everything(dossier, result, _base_url()))
+
+
+@app.get("/fhir/Observation")
+def fhir_observations():
+    pid = (request.args.get("patient") or request.args.get("subject") or "").split("/")[-1]
+    dossier = ehr.get_patient(pid)
+    if dossier is None:
+        return _fhir_response(
+            fhir.operation_outcome("error", "not-found",
+                                   "Paramètre « patient » requis et connu."), 404)
+    result = evaluate(dossier.allele1, dossier.allele2, "codeine")
+    resources = [
+        fhir.genotype_observation(dossier),
+        fhir.phenotype_observation(dossier, result),
+        *fhir.vital_sign_observations(dossier),
+    ]
+    return _fhir_response(fhir.bundle(resources, "searchset", _base_url()))
+
+
+@app.post("/fhir/$pgx-evaluate")
+def fhir_pgx_evaluate():
+    """Opération métier : prescription envisagée → Bundle (MedicationRequest + DetectedIssue)."""
+    body = _json_body()
+    pid = str(body.get("patient", body.get("pid", ""))).split("/")[-1]
+    drug = str(body.get("medication", body.get("drug", ""))).strip()
+    dossier = ehr.get_patient(pid)
+    if dossier is None:
+        return _fhir_response(
+            fhir.operation_outcome("error", "not-found", f"Patient/{pid} introuvable."), 404)
+    if not drug:
+        return _fhir_response(
+            fhir.operation_outcome("error", "required", "« medication » est obligatoire."), 400)
+
+    result = evaluate(
+        dossier.allele1, dossier.allele2, drug,
+        spo2=_number(body.get("spo2", ehr.valeur(dossier, "spo2"))),
+        egfr=_number(body.get("dfg", ehr.valeur(dossier, "dfg"))),
+        comed=_as_list(body.get("comed")) or list(dossier.comed),
+    )
+    practitioner = body.get("practitioner")
+    entry_id = audit.log_alert(
+        patient_id=dossier.id, drug=drug, level=result.level,
+        rule_codes=[a["code"] for a in result.alerts], practitioner=practitioner,
+    )
+    issue = fhir.detected_issue(dossier, drug, result, practitioner)
+    issue["meta"] = {"tag": [{"system": "https://alertepgx.tn/journal", "code": str(entry_id)}]}
+    return _fhir_response(fhir.bundle(
+        [fhir.medication_request(dossier, drug),
+         fhir.phenotype_observation(dossier, result),
+         issue],
+        "collection", _base_url(),
+    ))
+
+
+# --------------------------------------------------------------------------
+# CDS Hooks 2.0 — l'alerte au moment de la prescription, dans le DMI
+# --------------------------------------------------------------------------
+
+_CDS_INDICATOR = {"rouge": "critical", "orange": "warning", "jaune": "warning",
+                  "vert": "info", "nc": "info"}
+
+
+@app.get("/cds-services")
+def cds_discovery():
+    return jsonify({"services": [{
+        "hook": "medication-prescribe",
+        "id": "alertepgx-opioid-prescribe",
+        "title": "AlertePGx — opioïdes et CYP2D6",
+        "description": ("Alerte pharmacogénétique CPIC lors de la prescription "
+                        "d'un opioïde en périopératoire. " + DISCLAIMER),
+        "prefetch": {"patient": "Patient/{{context.patientId}}"},
+    }]})
+
+
+@app.post("/cds-services/alertepgx-opioid-prescribe")
+def cds_opioid_prescribe():
+    body = _json_body()
+    context = body.get("context") if isinstance(body.get("context"), dict) else {}
+    pid = str(context.get("patientId", "")).split("/")[-1]
+    dossier = ehr.get_patient(pid)
+    if dossier is None:
+        return jsonify({"cards": []})
+
+    drug = str(context.get("medication", context.get("drug", ""))).strip().lower()
+    if drug not in OPIOIDS:
+        return jsonify({"cards": []})
+
+    result = evaluate(
+        dossier.allele1, dossier.allele2, drug,
+        spo2=_number(ehr.valeur(dossier, "spo2")),
+        egfr=_number(ehr.valeur(dossier, "dfg")),
+        comed=list(dossier.comed),
+    )
+    cards = [{
+        "uuid": f"{dossier.id}-{drug}-{a['code']}",
+        "summary": a["title"][:140],
+        "detail": a["message"],
+        "indicator": _CDS_INDICATOR[a["level"]],
+        "source": {"label": a["source"], "url": "https://cpicpgx.org/guidelines/"},
+    } for a in result.alerts]
+    return jsonify({"cards": cards})
+
+
+# --------------------------------------------------------------------------
+
+@app.errorhandler(404)
+def not_found(_):
+    return jsonify({"error": "Route inconnue."}), 404
+
+
+if __name__ == "__main__":
+    app.run(
+        host=os.environ.get("ALERTEPGX_HOST", "127.0.0.1"),
+        port=int(os.environ.get("PORT", "5000")),
+        debug=os.environ.get("ALERTEPGX_DEBUG") == "1",
+    )

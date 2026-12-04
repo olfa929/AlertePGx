@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: alertepgx-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --workers 2 --timeout 60
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12"
+      # Origines autorisées : remplacer par l'URL exacte du frontend Lovable.
+      - key: ALERTEPGX_CORS_ORIGINS
+        sync: false
+      # Sel HMAC du journal d'audit — à générer une fois et ne plus changer,
+      # sinon les entrées antérieures ne sont plus corrélables.
+      - key: ALERTEPGX_AUDIT_SALT
+        generateValue: true
+      - key: ALERTEPGX_AUDIT_DB
+        value: /var/data/alertepgx_audit.db
+    disk:
+      name: alertepgx-audit
+      mountPath: /var/data
+      sizeGB: 1
