@@ -83,6 +83,14 @@ try {
     api('/api/audit/recent?limit=100'),
   ]);
 
+  if (stats.stockage_ephemere) {
+    $('#erreur').innerHTML = `<div class="msg info" style="margin-bottom:18px">
+      <b>Stockage éphémère —</b> ce déploiement n'a pas de disque persistant.
+      Le journal est local à l'instance qui a traité la requête et disparaît
+      au redémarrage : les chiffres ci-dessous peuvent être incomplets.
+      Un journal opposable exige une base gérée.</div>`;
+  }
+
   const taux = Math.round((stats.taux_outrepassement || 0) * 100);
   const critiques = (stats.par_niveau?.rouge || 0) + (stats.par_niveau?.orange || 0);
   $('#stats').innerHTML =

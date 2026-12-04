@@ -67,6 +67,39 @@ def test_cors_ferme_par_defaut():
     assert module._origins == [] or "*" not in module._origins
 
 
+# --- durabilite du journal -------------------------------------------------
+
+@pytest.mark.parametrize("chemin, ephemere", [
+    ("/tmp/alertepgx_audit.db", True),        # fonction serverless, Render gratuit
+    ("/var/tmp/j.db", True),
+    ("/var/data/alertepgx_audit.db", False),  # disque persistant Render
+    ("./alertepgx_audit.db", False),
+])
+def test_detection_du_stockage_ephemere(chemin, ephemere, monkeypatch):
+    """Un journal volatil doit se declarer, pas afficher des chiffres partiels.
+
+    Le chemin configure prime sur le chemin resolu : sous Windows,
+    Path("/tmp") devient C:\\tmp et masquerait un chemin POSIX.
+    """
+    from pathlib import Path as P
+
+    from alertepgx import audit
+    monkeypatch.setattr(audit, "DB_PATH", P(chemin))
+    monkeypatch.delenv("ALERTEPGX_STOCKAGE_EPHEMERE", raising=False)
+    assert audit.stockage_ephemere() is ephemere
+
+
+def test_le_forcage_par_variable_est_respecte(monkeypatch):
+    from alertepgx import audit
+    monkeypatch.setenv("ALERTEPGX_STOCKAGE_EPHEMERE", "1")
+    assert audit.stockage_ephemere() is True
+
+
+def test_les_stats_declarent_la_durabilite():
+    from alertepgx import audit
+    assert "stockage_ephemere" in audit.stats()
+
+
 # --- dependances -----------------------------------------------------------
 
 def test_requirements_production_sans_outils_de_test():

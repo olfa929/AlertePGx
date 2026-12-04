@@ -1,11 +1,11 @@
-"""Journal d'audit : traçabilité des alertes, sans donnée de santé.
+"""Journal d'audit : traÃ§abilitÃ© des alertes, sans donnÃ©e de santÃ©.
 
-Principe retenu dans l'architecture : « aucun stockage de données patient ;
-journal des appels (alerte acceptée ou outrepassée) ».
+Principe retenu dans l'architecture : Â« aucun stockage de donnÃ©es patient ;
+journal des appels (alerte acceptÃ©e ou outrepassÃ©e) Â».
 
-On n'enregistre donc jamais le nom, le génotype ni les constantes.
-L'identifiant patient est pseudonymisé par HMAC-SHA256 avec un sel de
-service : deux évaluations du même patient restent corrélables pour l'audit,
+On n'enregistre donc jamais le nom, le gÃ©notype ni les constantes.
+L'identifiant patient est pseudonymisÃ© par HMAC-SHA256 avec un sel de
+service : deux Ã©valuations du mÃªme patient restent corrÃ©lables pour l'audit,
 mais l'identifiant d'origine n'est pas reconstituable depuis le journal.
 """
 
@@ -15,6 +15,7 @@ import hashlib
 import hmac
 import os
 import sqlite3
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -25,8 +26,8 @@ DB_PATH = Path(os.environ.get("ALERTEPGX_AUDIT_DB", "alertepgx_audit.db"))
 # demonstration, pas pour un usage reel : une base geree est alors requise.
 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 
-# En production, ALERTEPGX_AUDIT_SALT doit être fourni par l'environnement :
-# un sel éphémère rendrait le journal non corrélable entre deux redémarrages.
+# En production, ALERTEPGX_AUDIT_SALT doit Ãªtre fourni par l'environnement :
+# un sel Ã©phÃ©mÃ¨re rendrait le journal non corrÃ©lable entre deux redÃ©marrages.
 _SALT = os.environ.get("ALERTEPGX_AUDIT_SALT", "").encode() or os.urandom(32)
 
 _SCHEMA = """
@@ -62,7 +63,7 @@ def init_db() -> None:
 
 def log_alert(patient_id: str, drug: str, level: str, rule_codes: list[str],
               practitioner: str | None = None, decision: str | None = None) -> int:
-    """Enregistre une évaluation. `decision` : « acceptee » | « outrepassee » | None."""
+    """Enregistre une Ã©valuation. `decision` : Â« acceptee Â» | Â« outrepassee Â» | None."""
     with _connect() as conn:
         cur = conn.execute(
             "INSERT INTO alerts_log "
@@ -96,6 +97,29 @@ def recent(limit: int = 50) -> list[dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
+def stockage_ephemere() -> bool:
+    """Le journal survit-il au redÃ©marrage, et est-il partagÃ© ?
+
+    Faux dÃ¨s que la base vit dans un rÃ©pertoire temporaire : c'est le cas
+    d'une fonction serverless (Vercel) et d'un conteneur sans disque
+    persistant. Les Ã©critures rÃ©ussissent, mais elles sont locales Ã 
+    l'instance et perdues Ã  l'arrÃªt â€” le dire vaut mieux que d'afficher
+    un journal partiel sans prÃ©venir.
+    """
+    if os.environ.get("ALERTEPGX_STOCKAGE_EPHEMERE") == "1":
+        return True
+    # Le chemin tel qu'il a ete configure : sous Windows, Path("/tmp")
+    # se resout en C:\tmp, ce qui masquerait un chemin POSIX.
+    brut = str(DB_PATH).replace("\\", "/")
+    if brut.startswith(("/tmp/", "/var/tmp/")):
+        return True
+    try:
+        temporaire = Path(tempfile.gettempdir()).resolve()
+        return temporaire in DB_PATH.resolve().parents
+    except OSError:
+        return False
+
+
 def stats() -> dict[str, Any]:
     """Indicateurs d'usage : volume par niveau, taux d'outrepassement."""
     with _connect() as conn:
@@ -114,4 +138,5 @@ def stats() -> dict[str, Any]:
         "par_niveau": par_niveau,
         "outrepassees": outrepassees,
         "taux_outrepassement": round(outrepassees / total, 3) if total else 0.0,
+        "stockage_ephemere": stockage_ephemere(),
     }
