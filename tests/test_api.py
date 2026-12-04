@@ -144,9 +144,46 @@ def test_patient_everything_bundle(client):
 
 def test_observations_codees_loinc(client):
     body = client.get("/fhir/Observation?patient=P-0412").get_json()
-    codes = {e["resource"]["code"]["coding"][0]["code"] for e in body["entry"]}
-    assert "59408-5" in codes          # SpO2
+    codes = {c["code"]
+             for e in body["entry"]
+             for c in e["resource"]["code"]["coding"]}
+    assert "2708-6" in codes           # SpO2 — code exigé par le profil oxygensat
+    assert "59408-5" in codes          # SpO2 — méthode (oxymétrie de pouls)
     assert "53040-2" in codes          # phénotype métaboliseur
+    assert "85354-9" in codes          # panel de pression artérielle
+
+
+def test_pression_arterielle_en_panel_avec_composants(client):
+    """Le profil FHIR « bp » impose un panel à composants, pas deux Observations."""
+    body = client.get("/fhir/Observation?patient=P-0412").get_json()
+    observations = [e["resource"] for e in body["entry"]]
+
+    # Aucune Observation isolée de systolique ou de diastolique
+    isolees = [o for o in observations
+               if o["code"]["coding"][0]["code"] in ("8480-6", "8462-4")]
+    assert isolees == []
+
+    panel = next(o for o in observations
+                 if o["code"]["coding"][0]["code"] == "85354-9")
+    composants = {c["code"]["coding"][0]["code"] for c in panel["component"]}
+    assert composants == {"8480-6", "8462-4"}
+    assert "valueQuantity" not in panel      # la valeur est dans les composants
+
+
+def test_categorie_vitale_selon_le_code_non_la_source(client):
+    """Le poids et la fréquence respiratoire sont des signes vitaux même
+    saisis au dossier : le profil FHIR l'exige."""
+    body = client.get("/fhir/Observation?patient=P-0412").get_json()
+    par_code = {e["resource"]["code"]["coding"][0]["code"]: e["resource"]
+                for e in body["entry"]}
+    for code in ("29463-7", "9279-1"):       # poids, fréquence respiratoire
+        categories = {c["code"] for cat in par_code[code]["category"]
+                      for c in cat["coding"]}
+        assert categories == {"vital-signs"}, code
+    # le DFG reste une donnée de laboratoire
+    dfg = {c["code"] for cat in par_code["33914-3"]["category"]
+           for c in cat["coding"]}
+    assert dfg == {"laboratory"}
 
 
 def test_pgx_evaluate_produit_un_detected_issue(client):

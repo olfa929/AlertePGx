@@ -36,6 +36,9 @@ LNC_GENE_STUDIED = ("48018-6", "Gene studied [ID]")
 
 # Signes vitaux (moniteur de bloc opératoire) et biologie
 LNC_SPO2 = ("59408-5", "Oxygen saturation in Arterial blood by Pulse oximetry")
+# Le profil FHIR « oxygensat » impose la presence du code 2708-6 ; 59408-5,
+# plus precis sur la methode, est conserve en second codage.
+LNC_SPO2_ARTERIEL = ("2708-6", "Oxygen saturation in Arterial blood")
 LNC_EGFR = ("33914-3", "Glomerular filtration rate/1.73 sq M.predicted")
 LNC_HEART_RATE = ("8867-4", "Heart rate")
 LNC_RESP_RATE = ("9279-1", "Respiratory rate")

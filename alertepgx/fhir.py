@@ -22,9 +22,14 @@ from .terminology import (
     CS_RULE,
     CYP2D6_HGNC,
     HGNC,
+    LNC_BP_DIASTOLIC,
+    LNC_BP_PANEL,
+    LNC_BP_SYSTOLIC,
     LNC_GENE_STUDIED,
     LNC_GENOTYPE,
     LNC_METABOLIZER,
+    LNC_SPO2,
+    LNC_SPO2_ARTERIEL,
     LOINC,
     NS_PATIENT,
     OBS_CATEGORY,
@@ -139,25 +144,66 @@ _PHENOTYPE_FR = {
 }
 
 
+# Codes relevant de la catégorie « vital-signs » au sens de FHIR : la
+# catégorie dépend de la nature de la mesure, pas de l'appareil qui la produit.
+# (Le poids et la fréquence respiratoire sont des signes vitaux même saisis
+# au dossier ; le DFG reste une donnée de laboratoire même affiché au bloc.)
+_LOINC_VITAUX = frozenset({
+    "2708-6", "59408-5",   # SpO2
+    "8867-4",              # fréquence cardiaque
+    "9279-1",              # fréquence respiratoire
+    "8310-5",              # température
+    "85354-9", "8480-6", "8462-4",   # pression artérielle
+    "29463-7",             # poids
+    "19889-5",             # EtCO2
+})
+
+
+def _quantite(m) -> dict[str, Any]:
+    return {
+        "value": m.valeur,
+        "unit": m.unite,
+        "system": UCUM,
+        "code": _UCUM_CODE.get(m.unite or "", m.unite or "1"),
+    }
+
+
 def vital_sign_observations(d: DossierPatient) -> list[dict[str, Any]]:
-    """Constantes du moniteur et biologie, en Observation FHIR codées LOINC."""
+    """Constantes et biologie, en Observation FHIR codées LOINC.
+
+    Conforme aux profils FHIR R4 des signes vitaux :
+      - la SpO2 porte le code 2708-6 exigé par le profil « oxygensat »,
+        complété par 59408-5 qui précise la méthode (oxymétrie de pouls) ;
+      - la pression artérielle est **une** Observation panel 85354-9 portant
+        systolique et diastolique en composants, et non deux Observations
+        séparées, comme l'impose le profil « bp » ;
+      - la catégorie découle du code LOINC, pas de la source de la mesure.
+    """
     out: list[dict[str, Any]] = []
+    par_cle = {m.cle: m for m in d.mesures}
+
     for m in d.mesures:
-        if m.loinc is None:
-            continue
-        is_vital = m.source == "moniteur"
+        if m.loinc is None or m.cle in ("pas", "pad"):
+            continue  # la pression est regroupée en panel plus bas
+
+        if m.cle == "spo2":
+            code = {
+                "coding": [
+                    {"system": LOINC, "code": LNC_SPO2_ARTERIEL[0],
+                     "display": LNC_SPO2_ARTERIEL[1]},
+                    {"system": LOINC, "code": LNC_SPO2[0], "display": LNC_SPO2[1]},
+                ],
+                "text": m.libelle,
+            }
+        else:
+            code = loinc_concept(m.loinc, m.libelle)
+
+        vital = m.loinc[0] in _LOINC_VITAUX
         obs = _observation(
-            f"{d.id}-{m.cle}",
-            d.id,
-            loinc_concept(m.loinc, m.libelle),
-            category=_category(*(("vital-signs", "Vital Signs") if is_vital
+            f"{d.id}-{m.cle}", d.id, code,
+            category=_category(*(("vital-signs", "Vital Signs") if vital
                                  else ("laboratory", "Laboratory"))),
-            valueQuantity={
-                "value": m.valeur,
-                "unit": m.unite,
-                "system": UCUM,
-                "code": _UCUM_CODE.get(m.unite or "", m.unite or "1"),
-            },
+            valueQuantity=_quantite(m),
         )
         if m.horodatage:
             obs["effectiveDateTime"] = m.horodatage
@@ -166,7 +212,31 @@ def vital_sign_observations(d: DossierPatient) -> list[dict[str, Any]]:
         if m.commentaire:
             obs["note"] = [{"text": m.commentaire}]
         out.append(obs)
+
+    pas, pad = par_cle.get("pas"), par_cle.get("pad")
+    if pas and pad:
+        out.append(_pression_arterielle(d, pas, pad))
     return out
+
+
+def _pression_arterielle(d: DossierPatient, pas, pad) -> dict[str, Any]:
+    """Panel de pression artérielle (profil FHIR « bp »)."""
+    obs = _observation(
+        f"{d.id}-pa", d.id,
+        loinc_concept(LNC_BP_PANEL, "Pression artérielle"),
+        category=_category("vital-signs", "Vital Signs"),
+        component=[
+            {"code": loinc_concept(LNC_BP_SYSTOLIC, "Pression systolique"),
+             "valueQuantity": _quantite(pas)},
+            {"code": loinc_concept(LNC_BP_DIASTOLIC, "Pression diastolique"),
+             "valueQuantity": _quantite(pad)},
+        ],
+    )
+    if pas.horodatage:
+        obs["effectiveDateTime"] = pas.horodatage
+    if pas.source == "moniteur":
+        obs["device"] = {"display": "Moniteur de bloc opératoire"}
+    return obs
 
 
 _UCUM_CODE = {
