@@ -20,7 +20,7 @@ from flask import Flask, jsonify, request, send_from_directory
 from flask_cors import CORS
 
 from alertepgx import __version__
-from alertepgx import audit, auth, ehr, fhir
+from alertepgx import audit, auth, ehr, fhir, hl7v2
 from alertepgx.pgx import OPIOIDS, RULES, evaluate
 
 app = Flask(__name__)
@@ -290,6 +290,73 @@ def api_patients():
     habilitation du praticien ; ici les données sont synthétiques.
     """
     return jsonify({"patients": ehr.roster()})
+
+
+# --------------------------------------------------------------------------
+# Messagerie HL7 v2.5.1 — le laboratoire alimente le DMI
+# --------------------------------------------------------------------------
+# Segment amont de la chaîne d'interopérabilité :
+#   Laboratoire --ORU^R01--> DMI --FHIR R4--> AlertePGx --CDS Hooks--> prescripteur
+#
+# En production, ce flux passerait par un canal MLLP authentifié (compte
+# machine, mTLS ou VPN), pas par HTTP avec une session utilisateur.
+
+HL7_MIME = "x-application/hl7-v2+er7"
+
+
+def _reponse_hl7(message: str, status: int = 200):
+    response = app.response_class(message, status=status)
+    response.headers["Content-Type"] = f"{HL7_MIME}; charset=utf-8"
+    return response
+
+
+@app.get("/hl7v2/oru/<pid>")
+@auth.exige("patient:lire")
+def hl7v2_oru(pid: str):
+    """Compte rendu de génotypage du patient, en ORU^R01.
+
+    Sert aussi bien à alimenter un DMI de test qu'à soumettre le message
+    à un validateur externe (Gazelle HL7 Validator).
+    """
+    dossier = ehr.get_patient(pid)
+    if dossier is None:
+        return jsonify({"error": f"Patient « {pid} » introuvable."}), 404
+    message = hl7v2.construire_oru(dossier)
+    reponse = _reponse_hl7(message)
+    if request.args.get("telecharger") == "1":
+        reponse.headers["Content-Disposition"] = (
+            f'attachment; filename="ORU_R01_{dossier.id}.hl7"')
+    return reponse
+
+
+@app.post("/hl7v2/oru")
+@auth.exige("patient:lire")
+def hl7v2_ingestion():
+    """Réception d'un ORU^R01 : le DMI extrait le diplotype et accuse réception.
+
+    Répond un ACK^R01 (MSA|AA) si le message est exploitable, MSA|AE sinon.
+    Avec `Accept: application/json`, renvoie plutôt le résultat extrait —
+    pratique pour inspecter ce que le DMI a réellement compris.
+    """
+    message = request.get_data(as_text=True)
+    veut_json = "application/json" in (request.headers.get("Accept") or "")
+    try:
+        resultat = hl7v2.analyser_oru(message)
+    except hl7v2.MessageInvalide as erreur:
+        if veut_json:
+            return jsonify({"error": str(erreur)}), 400
+        return _reponse_hl7(
+            hl7v2.construire_ack(None, code="AE", texte=str(erreur)), 400)
+
+    if not veut_json:
+        return _reponse_hl7(hl7v2.construire_ack(resultat.control_id))
+
+    charge: dict[str, Any] = {"resultat": resultat.to_dict()}
+    # Si le diplotype est exploitable, on montre ce que le moteur en ferait.
+    if resultat.allele1 and resultat.allele2:
+        charge["evaluation_codeine"] = evaluate(
+            resultat.allele1, resultat.allele2, "codeine").to_dict()
+    return jsonify(charge)
 
 
 # --------------------------------------------------------------------------
