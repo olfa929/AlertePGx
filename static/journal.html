@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Journal des alertes — AlertePGx</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/css/app.css">
+<style>
+.bars{display:flex;align-items:flex-end;gap:10px;height:132px;margin-top:8px}
+.bar{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:8px;height:100%}
+.bar .fill{width:100%;border-radius:10px 10px 4px 4px;min-height:4px;transition:height .5s cubic-bezier(.2,.7,.3,1)}
+.bar .n{font-size:14px;font-weight:700}
+.bar .l{font-size:10.5px;font-weight:700;text-transform:uppercase;
+  letter-spacing:.05em;color:var(--ink-3);text-align:center}
+</style>
+</head>
+<body>
+<div id="nav"></div>
+
+<main class="wrap">
+  <header class="page-head">
+    <div>
+      <p class="eyebrow">Traçabilité</p>
+      <h1>Journal des alertes</h1>
+      <p class="sub">Aucune donnée de santé n'est conservée : l'identifiant patient est
+        pseudonymisé par HMAC-SHA256.</p>
+    </div>
+  </header>
+
+  <div id="erreur"></div>
+  <section class="grid g-4" id="stats"></section>
+
+  <div class="grid g-main" style="margin-top:18px">
+    <section class="card">
+      <div class="card-head"><h3>Évaluations enregistrées</h3>
+        <span class="meta" id="compte"></span></div>
+      <div style="overflow-x:auto"><table class="tbl" id="tbl"></table></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h3>Répartition par niveau</h3></div>
+      <div class="bars" id="bars"></div>
+      <div class="sep"></div>
+      <p class="tiny">Le taux d'outrepassement est l'indicateur à surveiller : au-delà de
+        ~50 %, les alertes sont probablement trop nombreuses ou mal calibrées
+        (fatigue d'alerte).</p>
+    </section>
+  </div>
+</main>
+
+<footer>AlertePGx — CYP2D6 · opioïdes périopératoires · règles CPIC</footer>
+
+<script type="module">
+import { $, api, esc, mountNav, LEVEL_FR, dateFR, heureFR, errorBox } from '/static/js/app.js';
+
+mountNav('/journal');
+
+const ORDRE = ['rouge', 'orange', 'jaune', 'vert', 'nc'];
+const COULEUR = { rouge:'var(--rouge)', orange:'var(--orange)',
+                  jaune:'var(--jaune)', vert:'var(--vert)', nc:'var(--gris)' };
+const DECISION = {
+  acceptee:   ['vert',   'Acceptée'],
+  outrepassee:['orange', 'Outrepassée'],
+};
+
+function tuile(k, v, d, dark) {
+  return `<div class="stat${dark ? ' dark' : ''}">
+    <div class="k">${k}</div><div class="v">${v}</div><div class="d">${d}</div></div>`;
+}
+
+try {
+  const [stats, { entries }] = await Promise.all([
+    api('/api/audit/stats'),
+    api('/api/audit/recent?limit=100'),
+  ]);
+
+  const taux = Math.round((stats.taux_outrepassement || 0) * 100);
+  const critiques = (stats.par_niveau?.rouge || 0) + (stats.par_niveau?.orange || 0);
+  $('#stats').innerHTML =
+      tuile('Évaluations', stats.total, 'depuis le démarrage')
+    + tuile('Alertes sérieuses', critiques, 'niveau rouge ou orange')
+    + tuile('Outrepassées', stats.outrepassees, 'décision du praticien')
+    + tuile('Taux', `${taux}<small>%</small>`, "d'outrepassement", taux > 50);
+
+  const max = Math.max(1, ...ORDRE.map(n => stats.par_niveau?.[n] || 0));
+  $('#bars').innerHTML = ORDRE.map(n => {
+    const v = stats.par_niveau?.[n] || 0;
+    return `<div class="bar">
+      <span class="n">${v}</span>
+      <div class="fill" style="height:${(v / max) * 100}%;background:${COULEUR[n]}"></div>
+      <span class="l">${esc(LEVEL_FR[n])}</span></div>`;
+  }).join('');
+
+  $('#compte').textContent = `${entries.length} entrée${entries.length > 1 ? 's' : ''}`;
+  $('#tbl').innerHTML = entries.length ? `
+    <thead><tr>
+      <th>Horodatage</th><th>Patient (pseudonyme)</th><th>Molécule</th>
+      <th>Niveau</th><th>Règles</th><th>Décision</th>
+    </tr></thead>
+    <tbody>${entries.map(e => {
+      const [cls, txt] = DECISION[e.decision] || ['gris', '—'];
+      return `<tr>
+        <td><b>${esc(heureFR(e.horodatage))}</b>
+            <span class="tiny"> ${esc(dateFR(e.horodatage))}</span></td>
+        <td class="mono">${esc(String(e.patient_pseudo).slice(0, 12))}…</td>
+        <td style="text-transform:capitalize;font-weight:600">${esc(e.medicament)}</td>
+        <td><span class="pill ${esc(e.niveau_alerte)}"><i class="dot ${esc(e.niveau_alerte)}"></i>${
+          esc(LEVEL_FR[e.niveau_alerte] || e.niveau_alerte)}</span></td>
+        <td class="mono">${esc(e.regles || '—')}</td>
+        <td>${e.decision ? `<span class="pill ${cls}">${txt}</span>`
+                         : '<span class="tiny">en attente</span>'}</td>
+      </tr>`;
+    }).join('')}</tbody>`
+    : `<tbody><tr><td><div class="empty"><b>Journal vide</b>
+       Évaluez une prescription pour créer la première entrée.</div></td></tr></tbody>`;
+} catch (err) {
+  errorBox($('#erreur'), err.message);
+}
+</script>
+</body>
+</html>

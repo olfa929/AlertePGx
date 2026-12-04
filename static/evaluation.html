@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Évaluation — AlertePGx</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body>
+<div id="nav"></div>
+
+<main class="wrap">
+  <header class="page-head">
+    <div>
+      <p class="eyebrow">Aide à la décision</p>
+      <h1>Évaluer une prescription</h1>
+      <p class="sub" id="sousTitre">Chargement du dossier…</p>
+    </div>
+    <a class="btn ghost sm" id="lienDossier" href="#">‹ Dossier patient</a>
+  </header>
+
+  <div id="erreur"></div>
+
+  <div class="grid g-main">
+    <div class="stack-lg">
+      <section class="card">
+        <div class="card-head"><h3>1 · Molécule envisagée</h3></div>
+        <div class="drugs" id="drugs"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><h3>2 · Contexte clinique</h3>
+          <span class="meta">pré-rempli depuis le moniteur</span></div>
+        <form id="fEval">
+          <div class="grid g-2">
+            <div class="field"><label for="spo2">SpO2 (%)</label>
+              <input id="spo2" inputmode="decimal" required></div>
+            <div class="field"><label for="dfg">DFG (mL/min/1,73 m²)</label>
+              <input id="dfg" inputmode="decimal" required></div>
+          </div>
+          <p class="tiny" style="margin-top:12px" id="comeds"></p>
+          <button class="btn block" id="bEval" style="margin-top:18px">
+            Évaluer et enregistrer au DMI</button>
+        </form>
+        <div id="eEval" style="margin-top:14px"></div>
+      </section>
+    </div>
+
+    <aside class="card" id="apercu"></aside>
+  </div>
+
+  <section id="resultat" style="margin-top:20px"></section>
+</main>
+
+<footer>AlertePGx — CYP2D6 · opioïdes périopératoires · règles CPIC</footer>
+
+<script type="module">
+import { $, $$, api, postJSON, esc, mountNav, LEVEL_FR, PHENO_FR,
+         PHENO_LEVEL, errorBox } from '/static/js/app.js';
+
+mountNav('/patients');
+
+const id = new URLSearchParams(location.search).get('id') || '';
+const PRODROGUES = ['codeine', 'tramadol'];
+let patient = null, drug = 'codeine', entryId = null;
+
+function cartesMedicaments(liste) {
+  $('#drugs').innerHTML = liste.map(d => `
+    <button type="button" class="drug${d === drug ? ' on' : ''}" data-d="${esc(d)}">
+      <b>${esc(d)}</b>
+      <span>${PRODROGUES.includes(d) ? 'prodrogue CYP2D6' : 'indépendant du 2D6'}</span>
+    </button>`).join('');
+  $$('.drug').forEach(b => b.onclick = () => {
+    drug = b.dataset.d;
+    $$('.drug').forEach(x => x.classList.toggle('on', x === b));
+  });
+}
+
+function apercu(p) {
+  const niveau = p.phenotype ? PHENO_LEVEL[p.phenotype] : 'nc';
+  $('#apercu').innerHTML = `
+    <div class="card-head"><h3>Patient</h3>
+      <span class="pill ${niveau}"><i class="dot ${niveau}"></i>${
+        p.phenotype ? esc(PHENO_FR[p.phenotype]) : 'Indéterminé'}</span></div>
+    <h2 style="font-size:19px">${esc(p.name)}</h2>
+    <p class="tiny" style="margin-top:4px">${esc(p.age)} ans · ${esc(p.id)}</p>
+    <div class="sep"></div>
+    <dl class="fields" style="grid-template-columns:1fr 1fr">
+      <div class="fld"><dt>Génotype</dt><dd style="font-size:17px">${esc(p.allele1)}/${esc(p.allele2)}</dd></div>
+      <div class="fld"><dt>Score</dt><dd>${p.activity_score ?? '—'}</dd></div>
+    </dl>
+    ${p.comed.length ? `<p class="tiny" style="margin-top:12px">
+      <b>Traitements :</b> ${esc(p.comed.join(', '))}</p>` : ''}`;
+}
+
+function rendreResultat(r) {
+  const lvl = r.level || 'nc';
+  $('#resultat').innerHTML = `
+    <div class="verdict ${lvl} rise">
+      <div class="ring" style="color:var(--${lvl === 'nc' ? 'gris' : lvl})"></div>
+      <div class="lvl">${esc(LEVEL_FR[lvl])}</div>
+      <h2>${r.phenotype ? `Métaboliseur ${esc(PHENO_FR[r.phenotype]).toLowerCase()}` : 'Phénotype indéterminé'}</h2>
+      <p class="ctx">${esc(drug)} · CYP2D6 ${esc(patient.allele1)}/${esc(patient.allele2)}
+         · activity score ${r.activity_score ?? '—'}</p>
+    </div>
+    <div class="stack" style="margin-top:14px">
+      ${r.alerts.length ? r.alerts.map(a => `
+        <div class="alert ${esc(a.level)}">
+          <div class="t"><b>${esc(a.title)}</b><code>${esc(a.code)}</code>
+            <span class="pill ${esc(a.level)}">${esc(LEVEL_FR[a.level])}</span></div>
+          <p>${esc(a.message)}</p>
+          <p class="src">Source — ${esc(a.source)}</p>
+        </div>`).join('')
+      : `<div class="alert"><div class="t"><b>Aucune règle déclenchée</b></div>
+         <p>Cette molécule ne dépend pas du CYP2D6 et aucune règle clinique ne s'applique
+            au contexte saisi.</p></div>`}
+    </div>
+    <div id="suivi" style="margin-top:14px"></div>`;
+  $('#resultat').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function blocDecision() {
+  return `<div class="row" style="margin-top:12px">
+    <button class="btn ghost" data-d="acceptee" style="flex:1">J'accepte l'alerte</button>
+    <button class="btn ghost" data-d="outrepassee" style="flex:1">J'outrepasse l'alerte</button>
+  </div>`;
+}
+
+function brancherDecision() {
+  $$('#suivi [data-d]').forEach(b => b.onclick = async () => {
+    if (!entryId) return;
+    $$('#suivi [data-d]').forEach(x => {
+      x.classList.add('ghost'); x.style.background = ''; x.style.color = '';
+    });
+    b.style.background = 'var(--navy)'; b.style.color = '#fff';
+    try {
+      await postJSON('/api/decision', { entry_id: entryId, decision: b.dataset.d });
+    } catch { /* la décision n'est qu'un indicateur : on n'interrompt pas le flux */ }
+  });
+}
+
+$('#fEval').onsubmit = async e => {
+  e.preventDefault();
+  if (!patient) return;
+  $('#bEval').disabled = true; $('#eEval').innerHTML = ''; entryId = null;
+  try {
+    const r = await postJSON('/api/evaluate', {
+      allele1: patient.allele1, allele2: patient.allele2, drug,
+      spo2: $('#spo2').value, dfg: $('#dfg').value, comed: patient.comed,
+    });
+    rendreResultat(r);
+    try {
+      const saved = await postJSON('/api/save_result', { pid: patient.id, drug, result: r });
+      entryId = saved.entry_id;
+      $('#suivi').innerHTML =
+        `<div class="msg ok">✓ ${esc(saved.message)} — entrée n° ${esc(saved.entry_id)}</div>`
+        + blocDecision();
+      brancherDecision();
+    } catch {
+      $('#suivi').innerHTML =
+        `<div class="msg err">Évaluation affichée, mais l'enregistrement a échoué.</div>`;
+    }
+  } catch (err) {
+    errorBox($('#eEval'), err.message);
+  } finally {
+    $('#bEval').disabled = false;
+  }
+};
+
+try {
+  if (!id) throw new Error('Aucun patient sélectionné.');
+  $('#lienDossier').href = `/dossier?id=${encodeURIComponent(id)}`;
+  const [p, { drugs }] = await Promise.all([
+    api('/api/patient/' + encodeURIComponent(id)),
+    api('/api/drugs'),
+  ]);
+  // Le phénotype affiché vient du moteur, jamais d'un calcul côté navigateur.
+  const sonde = await postJSON('/api/evaluate',
+    { allele1: p.allele1, allele2: p.allele2, drug: 'codeine' });
+  patient = { ...p, phenotype: sonde.phenotype, activity_score: sonde.activity_score };
+
+  $('#sousTitre').textContent = `${p.name} · ${p.age} ans · CYP2D6 ${p.allele1}/${p.allele2}`;
+  $('#spo2').value = p.spo2 ?? '';
+  $('#dfg').value = p.dfg ?? '';
+  $('#comeds').innerHTML = p.comed.length
+    ? `Traitements pris en compte pour la phénoconversion : <b>${esc(p.comed.join(', '))}</b>.`
+    : 'Aucun traitement en cours déclaré.';
+  cartesMedicaments(drugs);
+  apercu(patient);
+} catch (err) {
+  errorBox($('#erreur'), err.message);
+}
+</script>
+</body>
+</html>

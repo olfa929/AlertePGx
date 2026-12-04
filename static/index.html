@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tableau de bord — AlertePGx</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body>
+<div id="nav"></div>
+
+<main class="wrap">
+  <header class="page-head">
+    <div>
+      <p class="eyebrow" id="jour"></p>
+      <h1>Programme opératoire</h1>
+      <p class="sub">Métabolisme CYP2D6 et opioïdes — à préparer avant l'induction.</p>
+    </div>
+    <form class="search" id="fSearch" style="min-width:290px">
+      <input id="pid" placeholder="Identifiant patient…" autocomplete="off" aria-label="Identifiant patient">
+      <button class="btn sm" type="submit">Ouvrir</button>
+    </form>
+  </header>
+
+  <div id="erreur"></div>
+
+  <section class="grid g-4" id="stats" aria-label="Indicateurs"></section>
+
+  <section class="grid g-main" style="margin-top:18px">
+    <div class="card">
+      <div class="card-head">
+        <h3>Patients à préparer</h3>
+        <a class="meta" href="/patients">Tout voir →</a>
+      </div>
+      <div class="plist" id="liste"></div>
+    </div>
+
+    <div class="stack-lg">
+      <div class="card">
+        <div class="card-head"><h3>Répartition des phénotypes</h3></div>
+        <div id="repartition"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>Dernières évaluations</h3></div>
+        <div class="stack" id="recent"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>AlertePGx — CYP2D6 · opioïdes périopératoires · règles CPIC</footer>
+
+<script type="module">
+import { $, api, esc, mountNav, initials, dateFR, joursRestants,
+         PHENO_FR, PHENO_LEVEL, VIGILANCE_FR, VIGILANCE_LEVEL, gauge,
+         heureFR, LEVEL_FR, errorBox } from '/static/js/app.js';
+
+mountNav('/');
+
+$('#jour').textContent = new Date().toLocaleDateString('fr-FR',
+  { weekday:'long', day:'numeric', month:'long', year:'numeric' });
+
+$('#fSearch').onsubmit = e => {
+  e.preventDefault();
+  const id = $('#pid').value.trim();
+  if (id) location.href = `/dossier?id=${encodeURIComponent(id)}`;
+};
+
+const COULEUR = { rouge:'var(--rouge)', orange:'var(--orange)',
+                  jaune:'var(--jaune)', vert:'var(--vert)', nc:'var(--gris)' };
+
+function tuile(k, v, d, dark) {
+  return `<div class="stat${dark ? ' dark' : ''}">
+    <div class="k">${k}</div><div class="v">${v}</div><div class="d">${d}</div></div>`;
+}
+
+function ligne(p) {
+  const niveau = VIGILANCE_LEVEL[p.vigilance];
+  return `<a class="prow ${esc(p.vigilance)}" href="/dossier?id=${encodeURIComponent(p.id)}">
+    <span class="av">${esc(initials(p.nom_complet))}</span>
+    <span class="who">
+      <b>${esc(p.nom_complet)}</b>
+      <span>${esc(p.intervention)} · ${esc(joursRestants(p.date_intervention))} · ASA ${esc(p.asa)}</span>
+    </span>
+    <span class="gen">${esc(p.genotype)}</span>
+    <span class="pill ${niveau}"><i class="dot ${niveau}"></i>${
+      p.phenotype ? esc(PHENO_FR[p.phenotype]) : 'Non concluant'}</span>
+    <span class="arrow">›</span>
+  </a>`;
+}
+
+try {
+  const [{ patients }, stats, { entries }] = await Promise.all([
+    api('/api/patients'),
+    api('/api/audit/stats'),
+    api('/api/audit/recent?limit=5'),
+  ]);
+
+  const haute = patients.filter(p => p.vigilance === 'haute').length;
+  const taux = Math.round((stats.taux_outrepassement || 0) * 100);
+
+  $('#stats').innerHTML =
+      tuile('Au programme', patients.length, 'patients génotypés')
+    + tuile('Vigilance haute', haute, 'dossiers à ouvrir en priorité', haute > 0)
+    + tuile('Évaluations', stats.total, 'tracées au journal')
+    + tuile('Alertes outrepassées', `${taux}<small>%</small>`,
+            `${stats.outrepassees} sur ${stats.total || 0}`);
+
+  $('#liste').innerHTML = patients.slice(0, 6).map(ligne).join('')
+    || '<div class="empty"><b>Aucun patient</b>Le programme est vide.</div>';
+
+  // Répartition : une jauge par phénotype rencontré.
+  const compte = {};
+  for (const p of patients) {
+    const k = p.phenotype || 'NC';
+    compte[k] = (compte[k] || 0) + 1;
+  }
+  $('#repartition').innerHTML = `<div class="gauges">` + Object.entries(compte)
+    .sort((a, b) => b[1] - a[1])
+    .map(([k, n]) => {
+      const niveau = PHENO_LEVEL[k] || 'nc';
+      return `<div class="gauge">
+        ${gauge(n / patients.length, COULEUR[niveau])}
+        <div class="val">${n}</div>
+        <div class="lbl">${k === 'NC' ? 'Indét.' : esc(PHENO_FR[k])}</div>
+      </div>`;
+    }).join('') + `</div>`;
+
+  $('#recent').innerHTML = entries.length ? entries.map(e => `
+    <div class="row-tight" style="justify-content:space-between">
+      <span class="row-tight">
+        <i class="dot ${esc(e.niveau_alerte)}"></i>
+        <b style="font-size:13.5px;text-transform:capitalize">${esc(e.medicament)}</b>
+        <span class="tiny">${esc(LEVEL_FR[e.niveau_alerte] || e.niveau_alerte)}</span>
+      </span>
+      <span class="tiny">${esc(heureFR(e.horodatage))}</span>
+    </div>`).join('')
+    : '<p class="tiny">Aucune évaluation enregistrée pour le moment.</p>';
+
+} catch (err) {
+  errorBox($('#erreur'), err.message);
+}
+</script>
+</body>
+</html>

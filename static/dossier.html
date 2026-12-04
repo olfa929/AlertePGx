@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dossier patient — AlertePGx</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/css/app.css">
+<style>
+.hero{background:var(--navy);color:#fff;border-radius:var(--r-xl);padding:30px 32px;
+  display:flex;align-items:flex-start;justify-content:space-between;gap:26px;flex-wrap:wrap;
+  position:relative;overflow:hidden}
+.hero::after{content:"";position:absolute;right:-90px;top:-110px;width:300px;height:300px;
+  border-radius:50%;background:radial-gradient(circle,rgba(255,217,61,.16),transparent 68%)}
+.hero h1{font-size:30px}
+.hero .ids{color:#A9B8D6;font-size:13.5px;margin-top:8px}
+.hero .op{text-align:right;position:relative;z-index:1}
+.hero .op b{display:block;font-size:15px;font-weight:650}
+.hero .op span{display:block;color:#A9B8D6;font-size:12.5px;margin-top:4px}
+
+/* vue corporelle : repères cliniques positionnés sur une silhouette */
+.body-view{position:relative;display:grid;place-items:center;padding:14px 0 6px}
+.body-view svg.figure{width:150px;height:auto;display:block}
+.hotspot{position:absolute;display:flex;align-items:center;gap:8px;
+  background:var(--surface);border:1px solid var(--line);border-radius:var(--r-pill);
+  padding:6px 13px 6px 8px;box-shadow:var(--sh-2);white-space:nowrap}
+.hotspot i{width:8px;height:8px;border-radius:50%;flex:none}
+.hotspot b{font-size:13px;font-weight:700;letter-spacing:-.02em}
+.hotspot span{font-size:10px;font-weight:700;text-transform:uppercase;
+  letter-spacing:.06em;color:var(--ink-3)}
+.hs-spo2{top:16%;left:-6%}
+.hs-fc{top:34%;right:-6%}
+.hs-pa{top:53%;left:-10%}
+.hs-temp{top:70%;right:-4%}
+.hs-dfg{top:84%;left:-2%}
+@media(max-width:760px){
+  .body-view svg.figure{width:118px}
+  .hotspot{position:static;margin:4px}
+  .body-view{display:block}
+  .hotspots{display:flex;flex-wrap:wrap;justify-content:center;margin-top:12px}
+}
+</style>
+</head>
+<body>
+<div id="nav"></div>
+
+<main class="wrap">
+  <div style="padding:22px 0 0"><a class="tiny" href="/patients">‹ Retour aux patients</a></div>
+  <div id="erreur" style="margin-top:16px"></div>
+  <div id="contenu"></div>
+</main>
+
+<footer>AlertePGx — CYP2D6 · opioïdes périopératoires · règles CPIC</footer>
+
+<script type="module">
+import { $, api, esc, mountNav, dateFR, joursRestants, gauge, errorBox } from '/static/js/app.js';
+
+mountNav('/patients');
+
+const id = new URLSearchParams(location.search).get('id') || '';
+const COULEUR = { rouge:'var(--rouge)', orange:'var(--orange)',
+                  jaune:'var(--jaune)', vert:'var(--vert)', nc:'var(--gris)' };
+
+/* Silhouette : illustration au trait, repère visuel pour situer les constantes. */
+const FIGURE = `<svg class="figure" viewBox="0 0 120 300" fill="none" aria-hidden="true">
+  <g stroke="var(--line)" stroke-width="1.6" fill="var(--surface-2)">
+    <circle cx="60" cy="27" r="19"/>
+    <path d="M60 46c-14 0-24 7-26 20l-5 46c-1 8 3 12 8 12h46c5 0 9-4 8-12l-5-46c-2-13-12-20-26-20Z"/>
+    <path d="M34 68 22 118c-2 7 0 12 5 13s9-2 10-9l9-42Z"/>
+    <path d="M86 68l12 50c2 7 0 12-5 13s-9-2-10-9l-9-42Z"/>
+    <path d="M40 124h40l5 70-6 92c-1 7-4 10-9 10s-8-3-9-10l-6-74-6 74c-1 7-4 10-9 10s-8-3-9-10l-6-92Z"/>
+  </g>
+  <g stroke="var(--vert)" stroke-width="1.4" opacity=".55" fill="none">
+    <path d="M44 86h8l4-9 6 18 5-9h9"/>
+  </g>
+</svg>`;
+
+function fld(m) {
+  const u = m.unite ? `<span class="u"> ${esc(m.unite)}</span>` : '';
+  const note = m.commentaire ? `<span class="note">${esc(m.commentaire)}</span>` : '';
+  const code = m.loinc ? `<span class="code">LOINC ${esc(m.loinc.code)}</span>` : '';
+  const live = m.source === 'moniteur' ? '<i class="dot live"></i>' : '';
+  return `<div class="fld${m.pertinence === 'critique' ? ' critique' : ''}">
+    <dt>${live}${esc(m.libelle)}</dt>
+    <dd>${esc(m.valeur ?? '—')}${u}</dd>${note}${code}</div>`;
+}
+
+function bloc(titre, items, meta) {
+  if (!items?.length) return '';
+  return `<section class="card">
+    <div class="card-head"><h3>${titre}</h3>${meta ? `<span class="meta">${meta}</span>` : ''}</div>
+    <dl class="fields">${items.map(fld).join('')}</dl></section>`;
+}
+
+function hotspot(cls, valeur, unite, libelle, niveau) {
+  if (valeur == null) return '';
+  return `<div class="hotspot ${cls}">
+    <i style="background:${COULEUR[niveau]}"></i>
+    <div><b>${esc(valeur)}${unite ? ` ${esc(unite)}` : ''}</b>
+         <span>${esc(libelle)}</span></div></div>`;
+}
+
+try {
+  if (!id) throw new Error('Aucun patient sélectionné.');
+  const d = await api('/api/dossier/' + encodeURIComponent(id));
+  const s = d.sections;
+  const val = (liste, cle) => liste.find(m => m.cle === cle)?.valeur ?? null;
+
+  const spo2 = val(s.constantes_temps_reel, 'spo2');
+  const fc   = val(s.constantes_temps_reel, 'fc');
+  const pas  = val(s.constantes_temps_reel, 'pas');
+  const pad  = val(s.constantes_temps_reel, 'pad');
+  const temp = val(s.constantes_temps_reel, 'temperature');
+  const dfg  = val(s.biologie, 'dfg');
+
+  const nSpo2 = spo2 == null ? 'nc' : spo2 < 92 ? 'rouge' : spo2 < 95 ? 'jaune' : 'vert';
+  const nDfg  = dfg  == null ? 'nc' : dfg < 30  ? 'rouge' : dfg < 60  ? 'orange' : 'vert';
+
+  $('#contenu').innerHTML = `
+    <header class="hero rise" style="margin-top:14px">
+      <div style="position:relative;z-index:1">
+        <h1>${esc(d.identite.nom_complet)}</h1>
+        <p class="ids">${esc(d.identite.age)} ans · né(e) le ${esc(dateFR(d.identite.naissance))}
+           · dossier ${esc(d.id)}</p>
+      </div>
+      <div class="op">
+        <b>${esc(d.intervention.acte)}</b>
+        <span>${esc(dateFR(d.intervention.date))} — ${esc(joursRestants(d.intervention.date))}</span>
+        <span>Classification ASA ${esc(d.intervention.asa)}</span>
+      </div>
+    </header>
+
+    ${d.a_surveiller.length ? `<div class="watch rise" style="margin-top:18px">
+      <b>À surveiller avant l'induction</b>
+      <ul>${d.a_surveiller.map(p => `<li>${esc(p)}</li>`).join('')}</ul></div>` : ''}
+
+    <div class="grid g-main" style="margin-top:18px">
+      <div class="stack-lg">
+        ${bloc('Pharmacogénétique', s.pharmacogenetique, 'CPIC')}
+        ${bloc('Constantes temps réel', s.constantes_temps_reel, 'moniteur de bloc')}
+        ${bloc('Biologie', s.biologie, 'laboratoire')}
+        ${bloc('Traitements en cours', s.traitements_en_cours, 'RxNorm')}
+        ${bloc('Allergies', s.allergies)}
+        ${bloc('Antécédents', s.antecedents)}
+      </div>
+
+      <div class="stack-lg">
+        <section class="card">
+          <div class="card-head"><h3>Vue clinique</h3>
+            <span class="meta"><i class="dot live"></i> en direct</span></div>
+          <div class="body-view">
+            ${FIGURE}
+            <div class="hotspots">
+              ${hotspot('hs-spo2', spo2, '%', 'SpO2', nSpo2)}
+              ${hotspot('hs-fc', fc, '/min', 'Fréq. card.', 'vert')}
+              ${hotspot('hs-pa', pas != null ? `${pas}/${pad}` : null, '', 'Pression', 'vert')}
+              ${hotspot('hs-temp', temp, '°C', 'Temp.', 'vert')}
+              ${hotspot('hs-dfg', dfg, '', 'DFG', nDfg)}
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head"><h3>Marges de sécurité</h3></div>
+          <div class="gauges">
+            <div class="gauge">${gauge((spo2 ?? 0) / 100, COULEUR[nSpo2])}
+              <div class="val">${spo2 ?? '—'}<small> %</small></div>
+              <div class="lbl">SpO2</div></div>
+            <div class="gauge">${gauge(Math.min((dfg ?? 0) / 120, 1), COULEUR[nDfg])}
+              <div class="val">${dfg ?? '—'}</div>
+              <div class="lbl">DFG</div></div>
+          </div>
+          <p class="tiny" style="margin-top:14px">Seuils d'alerte : SpO2 &lt; 92 % · DFG &lt; 30 mL/min/1,73 m².</p>
+        </section>
+
+        <a class="btn block" href="/evaluation?id=${encodeURIComponent(d.id)}">
+          Évaluer une prescription →</a>
+        <p class="tiny" style="text-align:center">${esc(d.source_donnees || '')}</p>
+      </div>
+    </div>`;
+} catch (err) {
+  errorBox($('#erreur'), err.message);
+}
+</script>
+</body>
+</html>

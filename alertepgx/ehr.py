@@ -290,7 +290,7 @@ def dossier_resume(dossier: DossierPatient) -> dict[str, Any]:
             ],
         },
         "a_surveiller": _points_de_vigilance(dossier, phenotype, inhibiteurs),
-        "avertissement": "Données synthétiques — démonstrateur éducatif.",
+        "source_donnees": "Données synthétiques.",
     }
 
 
@@ -324,3 +324,47 @@ def _points_de_vigilance(dossier, phenotype, inhibiteurs) -> list[str]:
 
 def all_patient_ids() -> list[str]:
     return sorted(_PATIENTS)
+
+
+def roster() -> list[dict[str, Any]]:
+    """Programme opératoire : une ligne synthétique par patient.
+
+    Suffisant pour la liste et les vignettes ; le dossier complet n'est
+    chargé que lorsque l'anesthésiste ouvre un patient.
+    """
+    from .pgx import STRONG_INHIBITORS, diplotype
+
+    lignes = []
+    for d in sorted(_PATIENTS.values(), key=lambda x: (x.date_intervention, x.nom)):
+        score, phenotype = diplotype(d.allele1, d.allele2)
+        inhibiteurs = [m for m in d.comed if m.lower() in STRONG_INHIBITORS]
+        spo2 = valeur(d, "spo2")
+        dfg = valeur(d, "dfg")
+        # Niveau de vigilance du programme, indépendant d'une prescription :
+        # il signale un dossier à ouvrir en priorité, pas une contre-indication.
+        if phenotype is None:
+            vigilance = "nc"
+        elif phenotype in ("UM", "PM") or (spo2 is not None and spo2 < 92):
+            vigilance = "haute"
+        elif inhibiteurs or (dfg is not None and dfg < 30):
+            vigilance = "moyenne"
+        else:
+            vigilance = "basse"
+        lignes.append({
+            "id": d.id,
+            "nom_complet": d.nom_complet,
+            "age": d.age,
+            "sexe": d.sexe,
+            "genotype": f"{d.allele1}/{d.allele2}",
+            "phenotype": phenotype,
+            "activity_score": score,
+            "intervention": d.intervention,
+            "date_intervention": d.date_intervention,
+            "asa": d.asa,
+            "spo2": spo2,
+            "dfg": dfg,
+            "comed": list(d.comed),
+            "inhibiteurs": inhibiteurs,
+            "vigilance": vigilance,
+        })
+    return lignes

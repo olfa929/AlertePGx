@@ -8,8 +8,6 @@ Trois familles de routes :
                     MedicationRequest, DetectedIssue)
   /cds-services/... CDS Hooks 2.0 — pour un déclenchement depuis le DMI
                     au moment de la prescription
-
-Démonstrateur éducatif : ne constitue pas un avis médical.
 """
 
 from __future__ import annotations
@@ -17,10 +15,10 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request, send_from_directory
 from flask_cors import CORS
 
-from alertepgx import DISCLAIMER, __version__
+from alertepgx import __version__
 from alertepgx import audit, ehr, fhir
 from alertepgx.pgx import OPIOIDS, RULES, evaluate
 
@@ -78,6 +76,29 @@ def _as_list(value: Any) -> list[str]:
 # Service
 # --------------------------------------------------------------------------
 
+_PAGES = {
+    "/": "index.html",
+    "/patients": "patients.html",
+    "/dossier": "dossier.html",
+    "/evaluation": "evaluation.html",
+    "/journal": "journal.html",
+    "/regles": "regles.html",
+}
+
+
+def _page(filename: str):
+    """Sert une page de l'interface (HTML statique, sans étape de build)."""
+    return send_from_directory(app.static_folder, filename)
+
+
+for _route, _file in _PAGES.items():
+    app.add_url_rule(
+        _route,
+        endpoint=f"page_{_file.removesuffix('.html')}",
+        view_func=(lambda f=_file: _page(f)),
+    )
+
+
 @app.get("/health")
 def health():
     return jsonify({
@@ -85,7 +106,6 @@ def health():
         "service": "AlertePGx",
         "version": __version__,
         "fhir": fhir.FHIR_VERSION,
-        "avertissement": DISCLAIMER,
     })
 
 
@@ -104,7 +124,6 @@ def rules():
              "message": r.message, "source": r.source}
             for r in RULES
         ],
-        "avertissement": DISCLAIMER,
     })
 
 
@@ -145,9 +164,7 @@ def api_evaluate():
         egfr=_number(body.get("dfg", body.get("egfr"))),
         comed=_as_list(body.get("comed")),
     )
-    payload = result.to_dict()
-    payload["avertissement"] = DISCLAIMER
-    return jsonify(payload)
+    return jsonify(result.to_dict())
 
 
 @app.post("/api/save_result")
@@ -192,6 +209,15 @@ def api_audit_stats():
     return jsonify(audit.stats())
 
 
+@app.get("/api/audit/recent")
+def api_audit_recent():
+    try:
+        limit = min(max(int(request.args.get("limit", 50)), 1), 200)
+    except ValueError:
+        limit = 50
+    return jsonify({"entries": audit.recent(limit)})
+
+
 # --------------------------------------------------------------------------
 # Dossier annoté : ce que l'anesthésiste doit voir avant l'induction
 # --------------------------------------------------------------------------
@@ -202,6 +228,16 @@ def api_dossier(pid: str):
     if dossier is None:
         return jsonify({"error": f"Patient « {pid} » introuvable."}), 404
     return jsonify(ehr.dossier_resume(dossier))
+
+
+@app.get("/api/patients")
+def api_patients():
+    """Programme opératoire : la liste des patients à préparer.
+
+    En production, cette route doit être filtrée par service et par
+    habilitation du praticien ; ici les données sont synthétiques.
+    """
+    return jsonify({"patients": ehr.roster()})
 
 
 # --------------------------------------------------------------------------
@@ -231,7 +267,6 @@ def fhir_metadata():
         "format": ["json"],
         "rest": [{
             "mode": "server",
-            "documentation": DISCLAIMER,
             "resource": [
                 rest_resource("Patient", ["read"], [
                     {"name": "everything",
@@ -333,7 +368,7 @@ def cds_discovery():
         "id": "alertepgx-opioid-prescribe",
         "title": "AlertePGx — opioïdes et CYP2D6",
         "description": ("Alerte pharmacogénétique CPIC lors de la prescription "
-                        "d'un opioïde en périopératoire. " + DISCLAIMER),
+                        "d'un opioïde en périopératoire."),
         "prefetch": {"patient": "Patient/{{context.patientId}}"},
     }]})
 

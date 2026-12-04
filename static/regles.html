@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Règles CPIC — AlertePGx</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/css/app.css">
+<style>
+.scale{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.scale .s{border-radius:var(--r);padding:18px;border:1px solid}
+.scale .s b{display:block;font-size:22px;font-weight:700;letter-spacing:-.03em}
+.scale .s span{display:block;font-size:11.5px;font-weight:700;text-transform:uppercase;
+  letter-spacing:.06em;margin-top:5px}
+.scale .s p{font-size:12.5px;margin-top:9px;line-height:1.45}
+@media(max-width:760px){.scale{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<div id="nav"></div>
+
+<main class="wrap">
+  <header class="page-head">
+    <div>
+      <p class="eyebrow">Base de connaissances</p>
+      <h1>Règles CPIC</h1>
+      <p class="sub">La table est exposée telle qu'elle est exécutée : elle doit rester
+        auditable par un pharmacologue, sans lecture du code.</p>
+    </div>
+    <a class="btn ghost sm" href="https://cpicpgx.org/guidelines/" target="_blank" rel="noopener">
+      cpicpgx.org ↗</a>
+  </header>
+
+  <div id="erreur"></div>
+
+  <section class="card">
+    <div class="card-head"><h3>Traduction génotype → phénotype</h3>
+      <span class="meta">consensus CPIC/DPWG 2020</span></div>
+    <div class="scale">
+      <div class="s" style="background:var(--rouge-bg);border-color:#F3C6CA">
+        <b>&gt; 2,25</b><span style="color:var(--rouge-ink)">UM · Ultra-rapide</span>
+        <p>Bioactivation accélérée des prodrogues.</p></div>
+      <div class="s" style="background:var(--vert-bg);border-color:#BFE3DD">
+        <b>1,25 – 2,25</b><span style="color:var(--vert-ink)">NM · Normal</span>
+        <p>Dose standard selon le RCP.</p></div>
+      <div class="s" style="background:var(--jaune-bg);border-color:#F0E0B4">
+        <b>0,25 – 1,0</b><span style="color:var(--jaune-ink)">IM · Intermédiaire</span>
+        <p>Surveiller l'efficacité analgésique.</p></div>
+      <div class="s" style="background:var(--orange-bg);border-color:#F7D9BC">
+        <b>0</b><span style="color:var(--orange-ink)">PM · Lent</span>
+        <p>Bioactivation quasi absente.</p></div>
+    </div>
+    <div class="sep"></div>
+    <p class="tiny">Un allèle absent de la table (variant de signification incertaine) rend
+      le phénotype <b>indéterminé</b> : le moteur renvoie « non concluant » et n'émet
+      jamais une alerte approximative.</p>
+  </section>
+
+  <section class="card" style="margin-top:18px">
+    <div class="card-head"><h3>Table de règles</h3>
+      <span class="meta" id="compte"></span></div>
+    <div class="stack" id="regles"></div>
+  </section>
+
+  <section class="card" style="margin-top:18px">
+    <div class="card-head"><h3>Valeur d'activité par allèle</h3>
+      <span class="meta">CPIC allele functionality table</span></div>
+    <dl class="fields" id="alleles"></dl>
+  </section>
+</main>
+
+<footer>AlertePGx — CYP2D6 · opioïdes périopératoires · règles CPIC</footer>
+
+<script type="module">
+import { $, api, esc, mountNav, LEVEL_FR, errorBox } from '/static/js/app.js';
+
+mountNav('/regles');
+
+const ALLELES = [
+  ['*1', 1, 'Fonction normale'], ['*2', 1, 'Fonction normale'], ['*35', 1, 'Fonction normale'],
+  ['*17', 0.5, 'Fonction diminuée'], ['*41', 0.5, 'Fonction diminuée'],
+  ['*10', 0.25, 'Fonction diminuée'],
+  ['*3', 0, 'Aucune fonction'], ['*4', 0, 'Aucune fonction'],
+  ['*5', 0, 'Délétion du gène'], ['*6', 0, 'Aucune fonction'],
+];
+
+$('#alleles').innerHTML = ALLELES.map(([a, v, f]) => `
+  <div class="fld">
+    <dt>${esc(a)}</dt>
+    <dd>${v}</dd>
+    <span class="code">${esc(f)}</span>
+  </div>`).join('');
+
+try {
+  const { rules } = await api('/api/rules');
+  $('#compte').textContent = `${rules.length} règles actives`;
+  $('#regles').innerHTML = rules.map(r => `
+    <div class="alert ${esc(r.level)}">
+      <div class="t">
+        <b>${esc(r.title)}</b>
+        <code>${esc(r.code)}</code>
+        <span class="pill ${esc(r.level)}"><i class="dot ${esc(r.level)}"></i>${
+          esc(LEVEL_FR[r.level] || r.level)}</span>
+      </div>
+      <p>${esc(r.message)}</p>
+      <p class="src">Source — ${esc(r.source)}</p>
+    </div>`).join('');
+} catch (err) {
+  errorBox($('#erreur'), err.message);
+}
+</script>
+</body>
+</html>

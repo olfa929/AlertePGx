@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Patients — AlertePGx</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body>
+<div id="nav"></div>
+
+<main class="wrap">
+  <header class="page-head">
+    <div>
+      <p class="eyebrow">Dossiers</p>
+      <h1>Patients</h1>
+      <p class="sub" id="compte">Chargement…</p>
+    </div>
+    <div class="row-tight" id="filtres" role="group" aria-label="Filtrer par vigilance">
+      <button class="btn ghost sm on" data-f="tous">Tous</button>
+      <button class="btn ghost sm" data-f="haute">Vigilance haute</button>
+      <button class="btn ghost sm" data-f="moyenne">À vérifier</button>
+      <button class="btn ghost sm" data-f="nc">Non concluant</button>
+    </div>
+  </header>
+
+  <div id="erreur"></div>
+  <section class="grid g-2" id="cartes"></section>
+</main>
+
+<footer>AlertePGx — CYP2D6 · opioïdes périopératoires · règles CPIC</footer>
+
+<script type="module">
+import { $, $$, api, esc, mountNav, initials, dateFR, joursRestants,
+         PHENO_FR, PHENO_LEVEL, VIGILANCE_FR, VIGILANCE_LEVEL, errorBox } from '/static/js/app.js';
+
+mountNav('/patients');
+
+let patients = [];
+let filtre = 'tous';
+
+function carte(p) {
+  const niveau = VIGILANCE_LEVEL[p.vigilance];
+  const phen = p.phenotype
+    ? `${PHENO_FR[p.phenotype]} (${p.phenotype})`
+    : 'Phénotype indéterminé';
+  return `<article class="card rise">
+    <div class="row-tight" style="justify-content:space-between;align-items:flex-start">
+      <div class="row-tight">
+        <span class="av" style="width:46px;height:46px;border-radius:15px;background:var(--sunken);
+          display:grid;place-items:center;font-weight:700;color:var(--ink-2)">${esc(initials(p.nom_complet))}</span>
+        <div>
+          <h3>${esc(p.nom_complet)}</h3>
+          <p class="tiny">${esc(p.age)} ans · ${esc(p.id)}</p>
+        </div>
+      </div>
+      <span class="pill ${niveau}"><i class="dot ${niveau}"></i>${esc(VIGILANCE_FR[p.vigilance])}</span>
+    </div>
+
+    <div class="sep"></div>
+
+    <dl class="fields">
+      <div class="fld${p.phenotype ? '' : ' critique'}">
+        <dt>Phénotype CYP2D6</dt>
+        <dd style="font-size:16px">${esc(phen)}</dd>
+        <span class="code">${esc(p.genotype)} · score ${p.activity_score ?? '—'}</span>
+      </div>
+      <div class="fld${p.spo2 != null && p.spo2 < 92 ? ' critique' : ''}">
+        <dt>SpO2</dt><dd>${p.spo2 ?? '—'}<span class="u"> %</span></dd>
+      </div>
+      <div class="fld${p.dfg != null && p.dfg < 30 ? ' critique' : ''}">
+        <dt>DFG</dt><dd>${p.dfg ?? '—'}<span class="u"> mL/min</span></dd>
+      </div>
+    </dl>
+
+    ${p.inhibiteurs.length ? `<div class="msg err" style="margin-top:12px;font-size:12.5px">
+      Inhibiteur puissant du CYP2D6 : ${esc(p.inhibiteurs.join(', '))}</div>` : ''}
+
+    <div class="sep"></div>
+
+    <div class="row-tight" style="justify-content:space-between">
+      <div>
+        <p style="font-size:13.5px;font-weight:650">${esc(p.intervention)}</p>
+        <p class="tiny">${esc(dateFR(p.date_intervention))} · ${esc(joursRestants(p.date_intervention))} · ASA ${esc(p.asa)}</p>
+      </div>
+      <a class="btn sm" href="/dossier?id=${encodeURIComponent(p.id)}">Ouvrir le dossier</a>
+    </div>
+  </article>`;
+}
+
+function rendre() {
+  const vus = filtre === 'tous' ? patients : patients.filter(p => p.vigilance === filtre);
+  $('#cartes').innerHTML = vus.map(carte).join('')
+    || '<div class="card empty"><b>Aucun patient</b>Aucun dossier ne correspond à ce filtre.</div>';
+  $('#compte').textContent =
+    `${vus.length} dossier${vus.length > 1 ? 's' : ''} sur ${patients.length} · données synthétiques`;
+}
+
+$$('#filtres button').forEach(b => b.onclick = () => {
+  $$('#filtres button').forEach(x => { x.classList.remove('on'); x.style.background = ''; x.style.color = ''; });
+  b.classList.add('on'); b.style.background = 'var(--navy)'; b.style.color = '#fff';
+  filtre = b.dataset.f;
+  rendre();
+});
+
+try {
+  ({ patients } = await api('/api/patients'));
+  rendre();
+} catch (err) {
+  errorBox($('#erreur'), err.message);
+}
+</script>
+</body>
+</html>
