@@ -162,10 +162,6 @@ def exige(permission: str) -> Callable:
     return decorateur
 
 
-def comptes_demo() -> list[dict[str, str]]:
-    """Comptes affichés sur l'écran de connexion du prototype."""
-    return [
-        {"identifiant": ident, "nom": nom, "role": role,
-         "role_libelle": ROLE_LIBELLE[role], "mot_de_passe": mdp}
-        for ident, nom, role, mdp in _COMPTES_DEMO
-    ]
+def identifiants_connus() -> list[str]:
+    """Identifiants enregistrés (sans les mots de passe) — usage administratif."""
+    return sorted(_UTILISATEURS)

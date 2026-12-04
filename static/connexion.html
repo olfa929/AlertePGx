@@ -22,18 +22,10 @@ body{display:flex;align-items:center;justify-content:center;min-height:100vh;pad
 .login .form{padding:34px 30px}
 .login h1{font-size:25px;padding-bottom:10px;border-bottom:2px solid var(--rule)}
 .login .field{margin-top:18px}
-.demo{margin-top:24px;border-top:1px solid var(--hair);padding-top:16px}
-.demo b{font-size:10.5px;font-weight:700;text-transform:uppercase;
-  letter-spacing:.15em;color:var(--ink-3)}
-.compte{width:100%;text-align:left;padding:9px 12px;border:1px solid var(--rule-2);
-  margin-top:8px;background:var(--paper)}
-.compte:hover{background:var(--paper-2);border-color:var(--rule)}
-.compte strong{display:block;font-size:15.5px}
-.compte span{display:block;font-size:12.5px;color:var(--ink-3);font-style:italic}
 @media(max-width:720px){
   .login{grid-template-columns:1fr}
   .login .side{padding:24px}
-  .login .side ul,.login .side .foot{display:none}
+  .login .side .foot{display:none}
 }
 </style>
 </head>
@@ -44,11 +36,6 @@ body{display:flex;align-items:center;justify-content:center;min-height:100vh;pad
     <div>
       <div class="mark">AlertePGx</div>
       <p class="tag">Aide à la décision pharmacogénomique<br>Service d'anesthésie-réanimation</p>
-      <ul>
-        <li>Métabolisme CYP2D6 avant l'induction</li>
-        <li>Règles CPIC, alternative thérapeutique</li>
-        <li>Traçabilité des alertes</li>
-      </ul>
     </div>
     <p class="foot">L'accès est journalisé. Les droits dépendent du rôle :
       seul le médecin anesthésiste peut outrepasser une alerte.</p>
@@ -69,32 +56,13 @@ body{display:flex;align-items:center;justify-content:center;min-height:100vh;pad
       <div id="erreur" style="margin-top:16px"></div>
       <button class="btn block" id="bLogin" style="margin-top:20px">Se connecter</button>
     </form>
-
-    <div class="demo">
-      <b>Comptes du prototype</b>
-      <div id="comptes"></div>
-    </div>
   </section>
 </main>
 
 <script type="module">
-import { $, api, postJSON, esc, errorBox } from '/static/js/app.js';
+import { $, postJSON, errorBox } from '/static/js/app.js';
 
 const suivant = new URLSearchParams(location.search).get('suivant') || '/';
-
-try {
-  const { comptes } = await api('/api/auth/comptes-demo');
-  $('#comptes').innerHTML = comptes.map(c => `
-    <button type="button" class="compte" data-i="${esc(c.identifiant)}" data-m="${esc(c.mot_de_passe)}">
-      <strong>${esc(c.nom)}</strong>
-      <span>${esc(c.role_libelle)} — ${esc(c.identifiant)}</span>
-    </button>`).join('');
-  document.querySelectorAll('.compte').forEach(b => b.onclick = () => {
-    $('#identifiant').value = b.dataset.i;
-    $('#mdp').value = b.dataset.m;
-    $('#fLogin').requestSubmit();
-  });
-} catch { /* l'écran reste utilisable en saisie manuelle */ }
 
 $('#fLogin').onsubmit = async e => {
   e.preventDefault();

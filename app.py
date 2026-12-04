@@ -153,12 +153,6 @@ def api_session():
     return jsonify({"utilisateur": utilisateur.to_dict()})
 
 
-@app.get("/api/auth/comptes-demo")
-def api_comptes_demo():
-    """Comptes du prototype, affichés sur l'écran de connexion."""
-    return jsonify({"comptes": auth.comptes_demo()})
-
-
 @app.get("/api/drugs")
 def drugs():
     """Liste déroulante du formulaire de prescription."""
