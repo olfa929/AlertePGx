@@ -19,8 +19,8 @@
       <h1>Programme opératoire</h1>
       <p class="sub">Métabolisme CYP2D6 et opioïdes — à préparer avant l'induction.</p>
     </div>
-    <form class="search" id="fSearch" style="min-width:290px">
-      <input id="pid" placeholder="Identifiant patient…" autocomplete="off" aria-label="Identifiant patient">
+    <form class="search" id="fSearch" style="min-width:300px">
+      <input id="pid" placeholder="Identifiant du dossier…" autocomplete="off" aria-label="Identifiant patient">
       <button class="btn sm" type="submit">Ouvrir</button>
     </form>
   </header>
@@ -29,36 +29,37 @@
 
   <section class="grid g-4" id="stats" aria-label="Indicateurs"></section>
 
-  <section class="grid g-main" style="margin-top:18px">
+  <section class="grid g-main">
     <div class="card">
       <div class="card-head">
-        <h3>Patients à préparer</h3>
-        <a class="meta" href="/patients">Tout voir →</a>
+        <h3>I · Patients à préparer</h3>
+        <a class="meta" href="/patients">Registre complet →</a>
       </div>
       <div class="plist" id="liste"></div>
     </div>
 
     <div class="stack-lg">
       <div class="card">
-        <div class="card-head"><h3>Répartition des phénotypes</h3></div>
+        <div class="card-head"><h3>II · Phénotypes</h3></div>
         <div id="repartition"></div>
       </div>
       <div class="card">
-        <div class="card-head"><h3>Dernières évaluations</h3></div>
-        <div class="stack" id="recent"></div>
+        <div class="card-head"><h3>III · Dernières évaluations</h3></div>
+        <div class="card-body"><div class="stack" id="recent"></div></div>
       </div>
     </div>
   </section>
 </main>
 
-<footer>AlertePGx — CYP2D6 · opioïdes périopératoires · règles CPIC</footer>
+<footer>AlertePGx — CYP2D6 · opioïdes périopératoires · règles CPIC · données synthétiques</footer>
 
 <script type="module">
 import { $, api, esc, mountNav, initials, dateFR, joursRestants,
          PHENO_FR, PHENO_LEVEL, VIGILANCE_FR, VIGILANCE_LEVEL, gauge,
-         heureFR, LEVEL_FR, errorBox } from '/static/js/app.js';
+         heureFR, LEVEL_FR, errorBox , exigerSession, peut} from '/static/js/app.js';
 
-mountNav('/');
+const utilisateur = await exigerSession();
+mountNav('/', utilisateur);
 
 $('#jour').textContent = new Date().toLocaleDateString('fr-FR',
   { weekday:'long', day:'numeric', month:'long', year:'numeric' });
@@ -130,13 +131,14 @@ try {
     }).join('') + `</div>`;
 
   $('#recent').innerHTML = entries.length ? entries.map(e => `
-    <div class="row-tight" style="justify-content:space-between">
+    <div class="row-tight" style="justify-content:space-between;
+         padding-bottom:8px;border-bottom:1px solid var(--hair)">
       <span class="row-tight">
         <i class="dot ${esc(e.niveau_alerte)}"></i>
-        <b style="font-size:13.5px;text-transform:capitalize">${esc(e.medicament)}</b>
+        <b style="text-transform:capitalize">${esc(e.medicament)}</b>
         <span class="tiny">${esc(LEVEL_FR[e.niveau_alerte] || e.niveau_alerte)}</span>
       </span>
-      <span class="tiny">${esc(heureFR(e.horodatage))}</span>
+      <span class="tiny num">${esc(heureFR(e.horodatage))}</span>
     </div>`).join('')
     : '<p class="tiny">Aucune évaluation enregistrée pour le moment.</p>';
 

@@ -27,41 +27,44 @@
   <div class="grid g-main">
     <div class="stack-lg">
       <section class="card">
-        <div class="card-head"><h3>1 · Molécule envisagée</h3></div>
-        <div class="drugs" id="drugs"></div>
+        <div class="card-head"><h3>I · Molécule envisagée</h3></div>
+        <div class="drugs" id="drugs" style="border-left:none;border-top:none"></div>
       </section>
 
       <section class="card">
-        <div class="card-head"><h3>2 · Contexte clinique</h3>
-          <span class="meta">pré-rempli depuis le moniteur</span></div>
-        <form id="fEval">
-          <div class="grid g-2">
-            <div class="field"><label for="spo2">SpO2 (%)</label>
-              <input id="spo2" inputmode="decimal" required></div>
-            <div class="field"><label for="dfg">DFG (mL/min/1,73 m²)</label>
-              <input id="dfg" inputmode="decimal" required></div>
-          </div>
-          <p class="tiny" style="margin-top:12px" id="comeds"></p>
-          <button class="btn block" id="bEval" style="margin-top:18px">
-            Évaluer et enregistrer au DMI</button>
-        </form>
-        <div id="eEval" style="margin-top:14px"></div>
+        <div class="card-head"><h3>II · Contexte clinique</h3>
+          <span class="meta">pré-rempli — moniteur</span></div>
+        <div class="card-body">
+          <form id="fEval">
+            <div class="grid g-2" style="gap:16px">
+              <div class="field"><label for="spo2">SpO2 (%)</label>
+                <input id="spo2" inputmode="decimal" required></div>
+              <div class="field"><label for="dfg">DFG (mL/min/1,73 m²)</label>
+                <input id="dfg" inputmode="decimal" required></div>
+            </div>
+            <p class="tiny" style="margin-top:12px" id="comeds"></p>
+            <button class="btn block" id="bEval" style="margin-top:18px">
+              Évaluer et enregistrer au DMI</button>
+          </form>
+          <div id="eEval" style="margin-top:14px"></div>
+        </div>
       </section>
     </div>
 
     <aside class="card" id="apercu"></aside>
   </div>
 
-  <section id="resultat" style="margin-top:20px"></section>
+  <section id="resultat" style="margin-top:22px"></section>
 </main>
 
 <footer>AlertePGx — CYP2D6 · opioïdes périopératoires · règles CPIC</footer>
 
 <script type="module">
 import { $, $$, api, postJSON, esc, mountNav, LEVEL_FR, PHENO_FR,
-         PHENO_LEVEL, errorBox } from '/static/js/app.js';
+         PHENO_LEVEL, errorBox , exigerSession, peut} from '/static/js/app.js';
 
-mountNav('/patients');
+const utilisateur = await exigerSession();
+mountNav('/patients', utilisateur);
 
 const id = new URLSearchParams(location.search).get('id') || '';
 const PRODROGUES = ['codeine', 'tramadol'];
@@ -83,30 +86,35 @@ function apercu(p) {
   const niveau = p.phenotype ? PHENO_LEVEL[p.phenotype] : 'nc';
   $('#apercu').innerHTML = `
     <div class="card-head"><h3>Patient</h3>
-      <span class="pill ${niveau}"><i class="dot ${niveau}"></i>${
-        p.phenotype ? esc(PHENO_FR[p.phenotype]) : 'Indéterminé'}</span></div>
-    <h2 style="font-size:19px">${esc(p.name)}</h2>
-    <p class="tiny" style="margin-top:4px">${esc(p.age)} ans · ${esc(p.id)}</p>
-    <div class="sep"></div>
-    <dl class="fields" style="grid-template-columns:1fr 1fr">
-      <div class="fld"><dt>Génotype</dt><dd style="font-size:17px">${esc(p.allele1)}/${esc(p.allele2)}</dd></div>
-      <div class="fld"><dt>Score</dt><dd>${p.activity_score ?? '—'}</dd></div>
+      <span class="meta">${esc(p.id)}</span></div>
+    <div class="card-body" style="padding-bottom:12px">
+      <h2 style="font-size:22px">${esc(p.name)}</h2>
+      <p class="tiny" style="margin-top:4px">${esc(p.age)} ans</p>
+      <p style="margin-top:10px"><span class="pill ${niveau}"><i class="dot ${niveau}"></i>${
+        p.phenotype ? esc(PHENO_FR[p.phenotype]) : 'Indéterminé'}</span></p>
+    </div>
+    <dl class="fields" style="grid-template-columns:1fr 1fr;border-left:none;border-top:none">
+      <div class="fld"><dt>Génotype</dt>
+        <dd style="font-size:19px">${esc(p.allele1)}/${esc(p.allele2)}</dd></div>
+      <div class="fld"><dt>Activity score</dt><dd>${p.activity_score ?? 'n.d.'}</dd></div>
     </dl>
-    ${p.comed.length ? `<p class="tiny" style="margin-top:12px">
-      <b>Traitements :</b> ${esc(p.comed.join(', '))}</p>` : ''}`;
+    ${p.comed.length ? `<div class="card-body">
+      <p class="tiny"><b>Traitements en cours :</b> ${esc(p.comed.join(', '))}</p></div>` : ''}`;
 }
 
 function rendreResultat(r) {
   const lvl = r.level || 'nc';
   $('#resultat').innerHTML = `
-    <div class="verdict ${lvl} rise">
-      <div class="ring" style="color:var(--${lvl === 'nc' ? 'gris' : lvl})"></div>
+    <div class="verdict ${lvl}">
       <div class="lvl">${esc(LEVEL_FR[lvl])}</div>
-      <h2>${r.phenotype ? `Métaboliseur ${esc(PHENO_FR[r.phenotype]).toLowerCase()}` : 'Phénotype indéterminé'}</h2>
-      <p class="ctx">${esc(drug)} · CYP2D6 ${esc(patient.allele1)}/${esc(patient.allele2)}
-         · activity score ${r.activity_score ?? '—'}</p>
+      <div class="vbody">
+        <h2>${r.phenotype ? `Métaboliseur ${esc(PHENO_FR[r.phenotype]).toLowerCase()}`
+                          : 'Phénotype indéterminé'}</h2>
+        <p class="ctx">${esc(drug)} — CYP2D6 ${esc(patient.allele1)}/${esc(patient.allele2)},
+           activity score ${r.activity_score ?? 'n.d.'}</p>
+      </div>
     </div>
-    <div class="stack" style="margin-top:14px">
+    <div class="stack" style="margin-top:16px">
       ${r.alerts.length ? r.alerts.map(a => `
         <div class="alert ${esc(a.level)}">
           <div class="t"><b>${esc(a.title)}</b><code>${esc(a.code)}</code>
@@ -118,11 +126,40 @@ function rendreResultat(r) {
          <p>Cette molécule ne dépend pas du CYP2D6 et aucune règle clinique ne s'applique
             au contexte saisi.</p></div>`}
     </div>
-    <div id="suivi" style="margin-top:14px"></div>`;
+    ${blocAlternatives(r.alternatives)}
+    <div id="suivi" style="margin-top:16px"></div>`;
   $('#resultat').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
+/** Une alerte qui dit « éviter » doit dire « faire quoi ». */
+function blocAlternatives(liste) {
+  if (!liste?.length) return '';
+  return `<section class="card" style="margin-top:16px">
+    <div class="card-head"><h3>Alternative thérapeutique</h3>
+      <span class="meta">proposition — la décision reste au prescripteur</span></div>
+    <table class="tbl">
+      <thead><tr><th style="width:52px">Rang</th><th>Molécule</th>
+        <th>Justification</th></tr></thead>
+      <tbody>${liste.map(a => `
+        <tr>
+          <td class="num" style="text-align:center;font-size:20px;font-weight:700">${esc(a.rang)}</td>
+          <td style="text-transform:capitalize;font-weight:700;white-space:nowrap">${esc(a.molecule)}</td>
+          <td>${esc(a.justification)}
+            ${a.reserve ? `<div class="msg err" style="margin-top:8px;border:none;
+              border-left:5px solid var(--rouge);padding:7px 11px;font-size:14px">
+              <b>Réserve —</b> ${esc(a.reserve)}</div>` : ''}</td>
+        </tr>`).join('')}</tbody>
+    </table>
+  </section>`;
+}
+
 function blocDecision() {
+  if (!peut(utilisateur, 'alerte:decider')) {
+    return `<div class="msg info" style="margin-top:12px">
+      La décision sur l'alerte est réservée au médecin anesthésiste.
+      Votre rôle (${esc(utilisateur.role_libelle)}) permet de lancer l'évaluation
+      et de la transmettre, pas de la clore.</div>`;
+  }
   return `<div class="row" style="margin-top:12px">
     <button class="btn ghost" data-d="acceptee" style="flex:1">J'accepte l'alerte</button>
     <button class="btn ghost" data-d="outrepassee" style="flex:1">J'outrepasse l'alerte</button>
@@ -132,13 +169,14 @@ function blocDecision() {
 function brancherDecision() {
   $$('#suivi [data-d]').forEach(b => b.onclick = async () => {
     if (!entryId) return;
-    $$('#suivi [data-d]').forEach(x => {
-      x.classList.add('ghost'); x.style.background = ''; x.style.color = '';
-    });
-    b.style.background = 'var(--navy)'; b.style.color = '#fff';
+    $$('#suivi [data-d]').forEach(x => x.classList.remove('on'));
+    b.classList.add('on');
     try {
       await postJSON('/api/decision', { entry_id: entryId, decision: b.dataset.d });
-    } catch { /* la décision n'est qu'un indicateur : on n'interrompt pas le flux */ }
+    } catch (err) {
+      $('#suivi').insertAdjacentHTML('beforeend',
+        `<div class="msg err" style="margin-top:10px">${esc(err.message)}</div>`);
+    }
   });
 }
 

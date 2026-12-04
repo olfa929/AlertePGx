@@ -13,8 +13,13 @@ from app import app as flask_app  # noqa: E402
 
 @pytest.fixture
 def client():
+    """Client déjà authentifié en anesthésiste : ces tests portent sur le
+    contenu des routes, pas sur le contrôle d'accès (cf. test_auth.py)."""
     flask_app.config["TESTING"] = True
+    flask_app.secret_key = "cle-de-test"
     with flask_app.test_client() as c:
+        c.post("/api/auth/connexion",
+               json={"identifiant": "l.ammar", "mot_de_passe": "demo1234"})
         yield c
 
 

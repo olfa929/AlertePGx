@@ -97,6 +97,29 @@ def parse_report_alleles(text: str) -> tuple[str | None, str | None]:
 
 
 @dataclass(frozen=True)
+class Alternative:
+    """Molécule proposée en remplacement, avec la raison du choix.
+
+    `rang` ordonne les propositions : 1 = premier choix.
+    """
+
+    molecule: str
+    rang: int
+    justification: str
+    reserve: str | None = None  # contre-indication résiduelle à vérifier
+
+    def to_dict(self) -> dict[str, Any]:
+        out = {
+            "molecule": self.molecule,
+            "rang": self.rang,
+            "justification": self.justification,
+        }
+        if self.reserve:
+            out["reserve"] = self.reserve
+        return out
+
+
+@dataclass(frozen=True)
 class Rule:
     code: str
     level: Level
@@ -209,6 +232,78 @@ RULES: tuple[Rule, ...] = (
 )
 
 
+# --------------------------------------------------------------------------
+# Alternatives thérapeutiques
+# --------------------------------------------------------------------------
+# Une alerte qui dit « éviter » sans dire « faire quoi » déplace le problème
+# sur le prescripteur. Chaque molécule écartée propose donc un remplacement,
+# filtré ensuite par le contexte clinique du patient.
+
+# Molécules candidates, indépendantes du CYP2D6 pour leur effet antalgique.
+_CANDIDATS: dict[str, tuple[str, str | None]] = {
+    "morphine": (
+        "Opioïde de référence : actif par lui-même, son effet ne dépend pas "
+        "de la bioactivation par le CYP2D6.",
+        None,
+    ),
+    "oxycodone": (
+        "Oxycodone : active par elle-même ; le CYP2D6 ne produit qu'un "
+        "métabolite accessoire (oxymorphone), sans impact clinique majeur.",
+        None,
+    ),
+    "paracetamol": (
+        "Analgésie multimodale non opioïde, à associer pour réduire la dose "
+        "d'opioïde nécessaire.",
+        "Respecter la dose maximale et adapter en cas d'insuffisance hépatique.",
+    ),
+}
+
+# Molécules à écarter d'office pour un phénotype donné (quel que soit le
+# médicament initialement envisagé).
+_A_EVITER = {
+    "UM": ("codeine", "tramadol"),
+    "PM": ("codeine", "tramadol"),
+}
+
+
+def alternatives(drug: str, phenotype: Phenotype | None,
+                 egfr: float | None = None, spo2: float | None = None) -> list[Alternative]:
+    """Propose un remplacement pour `drug`, selon le phénotype et le contexte.
+
+    Renvoie une liste vide si la molécule envisagée ne pose pas de problème :
+    l'interface ne doit pas suggérer de changer une prescription correcte.
+    """
+    molecule = drug.strip().lower()
+    a_eviter = set(_A_EVITER.get(phenotype or "", ()))
+    # On ne propose une alternative que si la molécule est elle-même écartée.
+    if molecule not in a_eviter:
+        return []
+
+    propositions: list[Alternative] = []
+    for candidat, (justification, reserve) in _CANDIDATS.items():
+        if candidat == molecule or candidat in a_eviter:
+            continue
+
+        # Le contexte clinique peut disqualifier un candidat ou le nuancer.
+        if candidat == "morphine" and egfr is not None and egfr < 30:
+            reserve = ("Insuffisance rénale sévère : accumulation de "
+                       "morphine-6-glucuronide. Réduire la dose et espacer les prises.")
+        if candidat in ("morphine", "oxycodone") and spo2 is not None and spo2 < 92:
+            reserve = ("Hypoxémie : titration prudente et surveillance "
+                       "respiratoire renforcée en SSPI, quel que soit l'opioïde.")
+
+        propositions.append(Alternative(candidat, 0, justification, reserve))
+
+    # Ordre de préférence : le non-opioïde en appoint, jamais en premier choix
+    # d'une analgésie de remplacement d'un opioïde.
+    ordre = {"morphine": 1, "oxycodone": 2, "paracetamol": 3}
+    propositions.sort(key=lambda a: ordre.get(a.molecule, 99))
+    return [
+        Alternative(a.molecule, i + 1, a.justification, a.reserve)
+        for i, a in enumerate(propositions)
+    ]
+
+
 def _matches(facts: dict[str, Any], condition: tuple[str, str, Any]) -> bool:
     key, op, expected = condition
     actual = facts.get(key)
@@ -228,6 +323,7 @@ class Evaluation:
     level: Level
     alerts: list[dict[str, str]] = field(default_factory=list)
     inhibitors: list[str] = field(default_factory=list)
+    alternatives: list[Alternative] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         """Contrat JSON consommé par le frontend (ne pas renommer ces clés)."""
@@ -236,6 +332,7 @@ class Evaluation:
             "activity_score": self.activity_score,
             "level": self.level,
             "alerts": self.alerts,
+            "alternatives": [a.to_dict() for a in self.alternatives],
         }
 
 
@@ -283,4 +380,5 @@ def evaluate(
         level=alerts[0]["level"] if alerts else "nc",
         alerts=alerts,
         inhibitors=inhibitors,
+        alternatives=alternatives(facts["drug"], phenotype, egfr, spo2),
     )

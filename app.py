@@ -13,16 +13,27 @@ Trois familles de routes :
 from __future__ import annotations
 
 import os
+from datetime import timedelta
 from typing import Any
 
 from flask import Flask, jsonify, request, send_from_directory
 from flask_cors import CORS
 
 from alertepgx import __version__
-from alertepgx import audit, ehr, fhir
+from alertepgx import audit, auth, ehr, fhir
 from alertepgx.pgx import OPIOIDS, RULES, evaluate
 
 app = Flask(__name__)
+
+# Clé de session. En production elle DOIT venir de l'environnement :
+# une clé régénérée au démarrage déconnecte tout le monde à chaque reboot.
+app.secret_key = os.environ.get("ALERTEPGX_SECRET_KEY") or os.urandom(32)
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=os.environ.get("ALERTEPGX_COOKIE_SECURE") == "1",
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
+)
 
 # Origines autorisées : le frontend Lovable en développement, puis le DMI.
 _origins = os.environ.get("ALERTEPGX_CORS_ORIGINS", "*")
@@ -78,6 +89,7 @@ def _as_list(value: Any) -> list[str]:
 
 _PAGES = {
     "/": "index.html",
+    "/connexion": "connexion.html",
     "/patients": "patients.html",
     "/dossier": "dossier.html",
     "/evaluation": "evaluation.html",
@@ -109,6 +121,44 @@ def health():
     })
 
 
+# --------------------------------------------------------------------------
+# Authentification et rôles
+# --------------------------------------------------------------------------
+
+@app.post("/api/auth/connexion")
+def api_connexion():
+    body = _json_body()
+    utilisateur = auth.authentifier(
+        str(body.get("identifiant", "")), str(body.get("mot_de_passe", ""))
+    )
+    if utilisateur is None:
+        # Message volontairement identique pour un identifiant inconnu et un
+        # mot de passe faux : ne pas révéler quels comptes existent.
+        return jsonify({"error": "Identifiant ou mot de passe incorrect."}), 401
+    auth.ouvrir_session(utilisateur)
+    return jsonify({"utilisateur": utilisateur.to_dict()})
+
+
+@app.post("/api/auth/deconnexion")
+def api_deconnexion():
+    auth.fermer_session()
+    return jsonify({"deconnecte": True})
+
+
+@app.get("/api/auth/session")
+def api_session():
+    utilisateur = auth.utilisateur_courant()
+    if utilisateur is None:
+        return jsonify({"utilisateur": None}), 401
+    return jsonify({"utilisateur": utilisateur.to_dict()})
+
+
+@app.get("/api/auth/comptes-demo")
+def api_comptes_demo():
+    """Comptes du prototype, affichés sur l'écran de connexion."""
+    return jsonify({"comptes": auth.comptes_demo()})
+
+
 @app.get("/api/drugs")
 def drugs():
     """Liste déroulante du formulaire de prescription."""
@@ -132,6 +182,7 @@ def rules():
 # --------------------------------------------------------------------------
 
 @app.get("/api/patient/<pid>")
+@auth.exige("patient:lire")
 def api_patient(pid: str):
     dossier = ehr.get_patient(pid)
     if dossier is None:
@@ -150,6 +201,7 @@ def api_patient(pid: str):
 
 
 @app.post("/api/evaluate")
+@auth.exige("evaluation:lancer")
 def api_evaluate():
     body = _json_body()
     allele1 = str(body.get("allele1", "")).strip()
@@ -168,6 +220,7 @@ def api_evaluate():
 
 
 @app.post("/api/save_result")
+@auth.exige("evaluation:lancer")
 def api_save_result():
     """Trace l'évaluation dans le journal d'audit (aucune donnée de santé)."""
     body = _json_body()
@@ -190,6 +243,7 @@ def api_save_result():
 
 
 @app.post("/api/decision")
+@auth.exige("alerte:decider")
 def api_decision():
     """L'anesthésiste accepte ou outrepasse l'alerte : indicateur clé d'usage."""
     body = _json_body()
@@ -205,11 +259,13 @@ def api_decision():
 
 
 @app.get("/api/audit/stats")
+@auth.exige("journal:lire")
 def api_audit_stats():
     return jsonify(audit.stats())
 
 
 @app.get("/api/audit/recent")
+@auth.exige("journal:lire")
 def api_audit_recent():
     try:
         limit = min(max(int(request.args.get("limit", 50)), 1), 200)
@@ -223,6 +279,7 @@ def api_audit_recent():
 # --------------------------------------------------------------------------
 
 @app.get("/api/dossier/<pid>")
+@auth.exige("patient:lire")
 def api_dossier(pid: str):
     dossier = ehr.get_patient(pid)
     if dossier is None:
@@ -231,6 +288,7 @@ def api_dossier(pid: str):
 
 
 @app.get("/api/patients")
+@auth.exige("patient:lire")
 def api_patients():
     """Programme opératoire : la liste des patients à préparer.
 

@@ -9,12 +9,14 @@
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/css/app.css">
 <style>
-.bars{display:flex;align-items:flex-end;gap:10px;height:132px;margin-top:8px}
-.bar{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:8px;height:100%}
-.bar .fill{width:100%;border-radius:10px 10px 4px 4px;min-height:4px;transition:height .5s cubic-bezier(.2,.7,.3,1)}
-.bar .n{font-size:14px;font-weight:700}
-.bar .l{font-size:10.5px;font-weight:700;text-transform:uppercase;
-  letter-spacing:.05em;color:var(--ink-3);text-align:center}
+.bars{display:flex;align-items:flex-end;gap:12px;height:150px;
+  border-bottom:2px solid var(--rule);padding-bottom:0}
+.bar{flex:1;display:flex;flex-direction:column;justify-content:flex-end;
+  align-items:center;gap:6px;height:100%}
+.bar .fill{width:100%;min-height:3px;border:1px solid var(--rule);border-bottom:none}
+.bar .n{font-size:17px;font-weight:700;font-variant-numeric:tabular-nums}
+.bar .l{font-size:9.5px;font-weight:700;text-transform:uppercase;letter-spacing:.09em;
+  color:var(--ink-3);text-align:center;padding-top:7px}
 </style>
 </head>
 <body>
@@ -35,18 +37,21 @@
 
   <div class="grid g-main" style="margin-top:18px">
     <section class="card">
-      <div class="card-head"><h3>Évaluations enregistrées</h3>
+      <div class="card-head"><h3>I · Évaluations enregistrées</h3>
         <span class="meta" id="compte"></span></div>
       <div style="overflow-x:auto"><table class="tbl" id="tbl"></table></div>
     </section>
 
     <section class="card">
-      <div class="card-head"><h3>Répartition par niveau</h3></div>
-      <div class="bars" id="bars"></div>
-      <div class="sep"></div>
-      <p class="tiny">Le taux d'outrepassement est l'indicateur à surveiller : au-delà de
-        ~50 %, les alertes sont probablement trop nombreuses ou mal calibrées
-        (fatigue d'alerte).</p>
+      <div class="card-head"><h3>II · Répartition par niveau</h3></div>
+      <div class="card-body">
+        <div class="bars" id="bars"></div>
+        <div style="display:flex;gap:12px" id="barLabels"></div>
+        <div class="sep"></div>
+        <p class="tiny">Le taux d'outrepassement est l'indicateur à surveiller : au-delà de
+          50 %, les alertes sont probablement trop nombreuses ou mal calibrées
+          (fatigue d'alerte).</p>
+      </div>
     </section>
   </div>
 </main>
@@ -54,9 +59,10 @@
 <footer>AlertePGx — CYP2D6 · opioïdes périopératoires · règles CPIC</footer>
 
 <script type="module">
-import { $, api, esc, mountNav, LEVEL_FR, dateFR, heureFR, errorBox } from '/static/js/app.js';
+import { $, api, esc, mountNav, LEVEL_FR, dateFR, heureFR, errorBox , exigerSession, peut} from '/static/js/app.js';
 
-mountNav('/journal');
+const utilisateur = await exigerSession();
+mountNav('/journal', utilisateur);
 
 const ORDRE = ['rouge', 'orange', 'jaune', 'vert', 'nc'];
 const COULEUR = { rouge:'var(--rouge)', orange:'var(--orange)',
@@ -90,9 +96,11 @@ try {
     const v = stats.par_niveau?.[n] || 0;
     return `<div class="bar">
       <span class="n">${v}</span>
-      <div class="fill" style="height:${(v / max) * 100}%;background:${COULEUR[n]}"></div>
-      <span class="l">${esc(LEVEL_FR[n])}</span></div>`;
+      <div class="fill" style="height:${Math.max((v / max) * 100, 2)}%;background:${COULEUR[n]}"></div>
+      </div>`;
   }).join('');
+  $('#barLabels').innerHTML = ORDRE.map(n =>
+    `<span class="l" style="flex:1">${esc(LEVEL_FR[n])}</span>`).join('');
 
   $('#compte').textContent = `${entries.length} entrée${entries.length > 1 ? 's' : ''}`;
   $('#tbl').innerHTML = entries.length ? `

@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connexion — AlertePGx</title>
+<link rel="stylesheet" href="/static/css/app.css">
+<style>
+body{display:flex;align-items:center;justify-content:center;min-height:100vh;padding:28px 16px}
+.login{width:100%;max-width:880px;background:var(--paper);border:2px solid var(--rule);
+  display:grid;grid-template-columns:1fr 1fr}
+.login .side{background:var(--navy);color:#fff;padding:34px 30px;
+  display:flex;flex-direction:column;justify-content:space-between}
+.login .side .mark{font-size:30px;font-weight:700;letter-spacing:.16em;text-transform:uppercase}
+.login .side .tag{font-size:14.5px;font-style:italic;color:#C3CEE3;margin-top:8px;
+  padding-top:14px;border-top:1px solid #3B4D72}
+.login .side ul{margin:24px 0 0;padding:0;list-style:none}
+.login .side li{font-size:14.5px;padding:7px 0;border-bottom:1px solid #2A3A5C;
+  display:flex;gap:10px}
+.login .side li::before{content:"—";color:var(--sun)}
+.login .side .foot{font-size:12.5px;color:#93A3C2;font-style:italic;margin-top:26px}
+.login .form{padding:34px 30px}
+.login h1{font-size:25px;padding-bottom:10px;border-bottom:2px solid var(--rule)}
+.login .field{margin-top:18px}
+.demo{margin-top:24px;border-top:1px solid var(--hair);padding-top:16px}
+.demo b{font-size:10.5px;font-weight:700;text-transform:uppercase;
+  letter-spacing:.15em;color:var(--ink-3)}
+.compte{width:100%;text-align:left;padding:9px 12px;border:1px solid var(--rule-2);
+  margin-top:8px;background:var(--paper)}
+.compte:hover{background:var(--paper-2);border-color:var(--rule)}
+.compte strong{display:block;font-size:15.5px}
+.compte span{display:block;font-size:12.5px;color:var(--ink-3);font-style:italic}
+@media(max-width:720px){
+  .login{grid-template-columns:1fr}
+  .login .side{padding:24px}
+  .login .side ul,.login .side .foot{display:none}
+}
+</style>
+</head>
+<body>
+
+<main class="login">
+  <aside class="side">
+    <div>
+      <div class="mark">AlertePGx</div>
+      <p class="tag">Aide à la décision pharmacogénomique<br>Service d'anesthésie-réanimation</p>
+      <ul>
+        <li>Métabolisme CYP2D6 avant l'induction</li>
+        <li>Règles CPIC, alternative thérapeutique</li>
+        <li>Traçabilité des alertes</li>
+      </ul>
+    </div>
+    <p class="foot">L'accès est journalisé. Les droits dépendent du rôle :
+      seul le médecin anesthésiste peut outrepasser une alerte.</p>
+  </aside>
+
+  <section class="form">
+    <h1>Identification</h1>
+
+    <form id="fLogin">
+      <div class="field">
+        <label for="identifiant">Identifiant</label>
+        <input id="identifiant" autocomplete="username" required>
+      </div>
+      <div class="field">
+        <label for="mdp">Mot de passe</label>
+        <input id="mdp" type="password" autocomplete="current-password" required>
+      </div>
+      <div id="erreur" style="margin-top:16px"></div>
+      <button class="btn block" id="bLogin" style="margin-top:20px">Se connecter</button>
+    </form>
+
+    <div class="demo">
+      <b>Comptes du prototype</b>
+      <div id="comptes"></div>
+    </div>
+  </section>
+</main>
+
+<script type="module">
+import { $, api, postJSON, esc, errorBox } from '/static/js/app.js';
+
+const suivant = new URLSearchParams(location.search).get('suivant') || '/';
+
+try {
+  const { comptes } = await api('/api/auth/comptes-demo');
+  $('#comptes').innerHTML = comptes.map(c => `
+    <button type="button" class="compte" data-i="${esc(c.identifiant)}" data-m="${esc(c.mot_de_passe)}">
+      <strong>${esc(c.nom)}</strong>
+      <span>${esc(c.role_libelle)} — ${esc(c.identifiant)}</span>
+    </button>`).join('');
+  document.querySelectorAll('.compte').forEach(b => b.onclick = () => {
+    $('#identifiant').value = b.dataset.i;
+    $('#mdp').value = b.dataset.m;
+    $('#fLogin').requestSubmit();
+  });
+} catch { /* l'écran reste utilisable en saisie manuelle */ }
+
+$('#fLogin').onsubmit = async e => {
+  e.preventDefault();
+  $('#bLogin').disabled = true;
+  $('#erreur').innerHTML = '';
+  try {
+    await postJSON('/api/auth/connexion', {
+      identifiant: $('#identifiant').value.trim(),
+      mot_de_passe: $('#mdp').value,
+    });
+    location.href = suivant;
+  } catch (err) {
+    errorBox($('#erreur'), err.message);
+    $('#bLogin').disabled = false;
+  }
+};
+</script>
+</body>
+</html>

@@ -28,16 +28,17 @@
   </header>
 
   <div id="erreur"></div>
-  <section class="grid g-2" id="cartes"></section>
+  <section class="grid g-2" id="cartes" style="gap:22px"></section>
 </main>
 
 <footer>AlertePGx — CYP2D6 · opioïdes périopératoires · règles CPIC</footer>
 
 <script type="module">
 import { $, $$, api, esc, mountNav, initials, dateFR, joursRestants,
-         PHENO_FR, PHENO_LEVEL, VIGILANCE_FR, VIGILANCE_LEVEL, errorBox } from '/static/js/app.js';
+         PHENO_FR, PHENO_LEVEL, VIGILANCE_FR, VIGILANCE_LEVEL, errorBox , exigerSession, peut} from '/static/js/app.js';
 
-mountNav('/patients');
+const utilisateur = await exigerSession();
+mountNav('/patients', utilisateur);
 
 let patients = [];
 let filtre = 'tous';
@@ -46,27 +47,28 @@ function carte(p) {
   const niveau = VIGILANCE_LEVEL[p.vigilance];
   const phen = p.phenotype
     ? `${PHENO_FR[p.phenotype]} (${p.phenotype})`
-    : 'Phénotype indéterminé';
-  return `<article class="card rise">
-    <div class="row-tight" style="justify-content:space-between;align-items:flex-start">
-      <div class="row-tight">
-        <span class="av" style="width:46px;height:46px;border-radius:15px;background:var(--sunken);
-          display:grid;place-items:center;font-weight:700;color:var(--ink-2)">${esc(initials(p.nom_complet))}</span>
-        <div>
-          <h3>${esc(p.nom_complet)}</h3>
-          <p class="tiny">${esc(p.age)} ans · ${esc(p.id)}</p>
-        </div>
-      </div>
-      <span class="pill ${niveau}"><i class="dot ${niveau}"></i>${esc(VIGILANCE_FR[p.vigilance])}</span>
+    : 'Indéterminé';
+  return `<article class="card">
+    <div class="card-head">
+      <h3>${esc(p.id)}</h3>
+      <span class="meta">${esc(VIGILANCE_FR[p.vigilance])}</span>
     </div>
 
-    <div class="sep"></div>
+    <div class="card-body" style="padding-bottom:12px">
+      <div class="row-tight" style="justify-content:space-between;align-items:flex-start">
+        <div>
+          <h2 style="font-size:23px">${esc(p.nom_complet)}</h2>
+          <p class="tiny">${esc(p.age)} ans · ${esc(p.sexe === 'female' ? 'féminin' : 'masculin')}</p>
+        </div>
+        <span class="pill ${niveau}"><i class="dot ${niveau}"></i>${esc(VIGILANCE_FR[p.vigilance])}</span>
+      </div>
+    </div>
 
-    <dl class="fields">
+    <dl class="fields" style="border-left:none;border-right:none">
       <div class="fld${p.phenotype ? '' : ' critique'}">
         <dt>Phénotype CYP2D6</dt>
-        <dd style="font-size:16px">${esc(phen)}</dd>
-        <span class="code">${esc(p.genotype)} · score ${p.activity_score ?? '—'}</span>
+        <dd style="font-size:18px">${esc(phen)}</dd>
+        <span class="code">${esc(p.genotype)} — score ${p.activity_score ?? 'n.d.'}</span>
       </div>
       <div class="fld${p.spo2 != null && p.spo2 < 92 ? ' critique' : ''}">
         <dt>SpO2</dt><dd>${p.spo2 ?? '—'}<span class="u"> %</span></dd>
@@ -76,17 +78,17 @@ function carte(p) {
       </div>
     </dl>
 
-    ${p.inhibiteurs.length ? `<div class="msg err" style="margin-top:12px;font-size:12.5px">
-      Inhibiteur puissant du CYP2D6 : ${esc(p.inhibiteurs.join(', '))}</div>` : ''}
+    ${p.inhibiteurs.length ? `<div class="msg err" style="border-left-width:7px;border-top:none;
+      border-right:none;border-bottom:none;font-size:14.5px">
+      Inhibiteur puissant du CYP2D6 : <b>${esc(p.inhibiteurs.join(', '))}</b></div>` : ''}
 
-    <div class="sep"></div>
-
-    <div class="row-tight" style="justify-content:space-between">
+    <div class="card-body row-tight" style="justify-content:space-between;
+         border-top:1px solid var(--hair)">
       <div>
-        <p style="font-size:13.5px;font-weight:650">${esc(p.intervention)}</p>
-        <p class="tiny">${esc(dateFR(p.date_intervention))} · ${esc(joursRestants(p.date_intervention))} · ASA ${esc(p.asa)}</p>
+        <p style="font-weight:700">${esc(p.intervention)}</p>
+        <p class="tiny">${esc(dateFR(p.date_intervention))} — ${esc(joursRestants(p.date_intervention))} · ASA ${esc(p.asa)}</p>
       </div>
-      <a class="btn sm" href="/dossier?id=${encodeURIComponent(p.id)}">Ouvrir le dossier</a>
+      <a class="btn sm" href="/dossier?id=${encodeURIComponent(p.id)}">Ouvrir</a>
     </div>
   </article>`;
 }
@@ -94,14 +96,14 @@ function carte(p) {
 function rendre() {
   const vus = filtre === 'tous' ? patients : patients.filter(p => p.vigilance === filtre);
   $('#cartes').innerHTML = vus.map(carte).join('')
-    || '<div class="card empty"><b>Aucun patient</b>Aucun dossier ne correspond à ce filtre.</div>';
+    || '<div class="card"><div class="empty"><b>Aucun dossier</b>Aucun dossier ne correspond à ce filtre.</div></div>';
   $('#compte').textContent =
-    `${vus.length} dossier${vus.length > 1 ? 's' : ''} sur ${patients.length} · données synthétiques`;
+    `${vus.length} dossier${vus.length > 1 ? 's' : ''} affiché${vus.length > 1 ? 's' : ''} sur ${patients.length} — données synthétiques`;
 }
 
 $$('#filtres button').forEach(b => b.onclick = () => {
-  $$('#filtres button').forEach(x => { x.classList.remove('on'); x.style.background = ''; x.style.color = ''; });
-  b.classList.add('on'); b.style.background = 'var(--navy)'; b.style.color = '#fff';
+  $$('#filtres button').forEach(x => x.classList.remove('on'));
+  b.classList.add('on');
   filtre = b.dataset.f;
   rendre();
 });

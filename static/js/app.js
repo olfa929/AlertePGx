@@ -24,9 +24,33 @@ export const VIGILANCE_LEVEL = {
 export async function api(path, opts) {
   const res = await fetch(path, opts);
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || `Erreur ${res.status}`);
+  if (res.status === 401 && !path.startsWith('/api/auth/')) {
+    // Session expirée : revenir à la connexion en gardant la page visée.
+    location.href = '/connexion?suivant=' + encodeURIComponent(location.pathname + location.search);
+    throw new Error('Session expirée.');
+  }
+  if (!res.ok) {
+    const err = new Error(body.error || `Erreur ${res.status}`);
+    err.code = body.code;
+    err.status = res.status;
+    throw err;
+  }
   return body;
 }
+
+/** Session courante, ou redirection vers l'écran de connexion. */
+export async function exigerSession() {
+  try {
+    const { utilisateur } = await api('/api/auth/session');
+    return utilisateur;
+  } catch {
+    location.href = '/connexion?suivant=' + encodeURIComponent(location.pathname + location.search);
+    throw new Error('Authentification requise.');
+  }
+}
+
+export const peut = (utilisateur, permission) =>
+  Boolean(utilisateur?.permissions?.includes(permission));
 
 export const postJSON = (path, data) =>
   api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -70,36 +94,59 @@ const PAGES = [
   ['/regles',    'Règles CPIC'],
 ];
 
-/** Barre de navigation commune, injectée dans #nav de chaque page. */
-export function mountNav(current) {
+/** En-tête institutionnel + onglets, injectés dans #nav de chaque page. */
+export function mountNav(current, utilisateur) {
   const host = $('#nav');
   if (!host) return;
+  const aujourdhui = new Date().toLocaleDateString('fr-FR',
+    { day: '2-digit', month: 'long', year: 'numeric' });
   host.innerHTML = `
-    <div class="wrap topbar">
-      <nav class="nav">
-        <a class="brand" href="/"><span class="mark">PG</span> AlertePGx</a>
-        <div class="nav-links">
-          ${PAGES.map(([href, label]) => `<a href="${href}"${
-            href === current ? ' aria-current="page"' : ''}>${label}</a>`).join('')}
-        </div>
-        <div class="nav-user">
-          <span class="av">LA</span>
-          <div><b>Dr L. Ammar</b><span>Anesthésie-réanimation</span></div>
-        </div>
-      </nav>
-    </div>`;
+    <header class="letterhead">
+      <div>
+        <div class="lh-title">AlertePGx</div>
+        <div class="lh-sub">Aide à la décision pharmacogénomique — Service d'anesthésie-réanimation</div>
+      </div>
+      <div class="lh-right">
+        <b>${esc(utilisateur?.nom ?? '—')}</b>
+        ${esc(utilisateur?.role_libelle ?? '')}<br>${aujourdhui}
+        <button id="bDeconnexion" style="color:var(--sun);text-decoration:underline;
+          font-size:12.5px;font-style:italic;padding:0;margin-top:4px">Déconnexion</button>
+      </div>
+    </header>
+    <nav class="tabs" aria-label="Navigation principale">
+      ${PAGES.map(([href, label]) => `<a href="${href}"${
+        href === current ? ' aria-current="page"' : ''}>${label}</a>`).join('')}
+    </nav>`;
+
+  const bouton = $('#bDeconnexion');
+  if (bouton) bouton.onclick = async () => {
+    await postJSON('/api/auth/deconnexion', {}).catch(() => {});
+    location.href = '/connexion';
+  };
 }
 
-/** Jauge circulaire SVG. `ratio` entre 0 et 1. */
-export function gauge(ratio, couleur, taille = 74) {
-  const r = (taille - 9) / 2, c = 2 * Math.PI * r, m = taille / 2;
+/** Jauge en demi-cercle, graduée — lecture d'instrument plutôt que d'anneau. */
+export function gauge(ratio, couleur, largeur = 118) {
   const clamped = Math.max(0, Math.min(1, ratio));
-  return `<svg width="${taille}" height="${taille}" viewBox="0 0 ${taille} ${taille}"
-       role="img" aria-hidden="true" style="transform:rotate(-90deg)">
-    <circle cx="${m}" cy="${m}" r="${r}" fill="none" stroke="var(--sunken)" stroke-width="7"/>
-    <circle cx="${m}" cy="${m}" r="${r}" fill="none" stroke="${couleur}" stroke-width="7"
-      stroke-linecap="round" stroke-dasharray="${c}"
-      stroke-dashoffset="${c * (1 - clamped)}"/>
+  const h = largeur / 2 + 10, cx = largeur / 2, cy = largeur / 2, r = largeur / 2 - 12;
+  const arc = (frac) => {
+    const a = Math.PI * (1 - frac);
+    return `${cx + r * Math.cos(a)} ${cy - r * Math.sin(a)}`;
+  };
+  const long = clamped > 0.5 ? 1 : 0;
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map(f => {
+    const a = Math.PI * (1 - f);
+    const x1 = cx + (r - 7) * Math.cos(a), y1 = cy - (r - 7) * Math.sin(a);
+    const x2 = cx + (r + 4) * Math.cos(a), y2 = cy - (r + 4) * Math.sin(a);
+    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"
+            stroke="var(--rule-2)" stroke-width="1"/>`;
+  }).join('');
+  return `<svg width="${largeur}" height="${h}" viewBox="0 0 ${largeur} ${h}" aria-hidden="true">
+    <path d="M ${arc(0)} A ${r} ${r} 0 0 1 ${arc(1)}"
+          fill="none" stroke="var(--hair)" stroke-width="9"/>
+    ${clamped > 0 ? `<path d="M ${arc(0)} A ${r} ${r} 0 ${long} 1 ${arc(clamped)}"
+          fill="none" stroke="${couleur}" stroke-width="9"/>` : ''}
+    ${ticks}
   </svg>`;
 }
 

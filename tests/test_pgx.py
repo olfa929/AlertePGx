@@ -147,7 +147,7 @@ def test_alertes_triees_de_la_plus_grave_a_la_moins_grave():
 def test_contrat_json_stable():
     """Le frontend dépend de ces clés exactement."""
     d = evaluate("*1", "*4", "codeine").to_dict()
-    assert set(d) == {"phenotype", "activity_score", "level", "alerts"}
+    assert set(d) == {"phenotype", "activity_score", "level", "alerts", "alternatives"}
     assert set(d["alerts"][0]) == {"code", "level", "title", "message", "source"}
 
 
