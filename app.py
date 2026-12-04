@@ -28,27 +28,79 @@ from alertepgx.pgx import OPIOIDS, RULES, evaluate
 
 app = Flask(__name__)
 
-# Clé de session. En production elle DOIT venir de l'environnement :
-# une clé régénérée au démarrage déconnecte tout le monde à chaque reboot.
-app.secret_key = os.environ.get("ALERTEPGX_SECRET_KEY") or os.urandom(32)
+# « production » dès qu'on n'est pas explicitement en développement local.
+PRODUCTION = os.environ.get("ALERTEPGX_ENV", "developpement").lower() == "production"
+
+# Clé de session. En production elle DOIT venir de l'environnement : une clé
+# régénérée au démarrage invalide toutes les sessions à chaque redéploiement.
+_cle = os.environ.get("ALERTEPGX_SECRET_KEY")
+app.secret_key = _cle or os.urandom(32)
+
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
-    SESSION_COOKIE_SECURE=os.environ.get("ALERTEPGX_COOKIE_SECURE") == "1",
+    # Derrière HTTPS le cookie doit être « Secure » ; on l'active d'office en
+    # production plutôt que d'attendre une variable que l'on oubliera.
+    SESSION_COOKIE_SECURE=(PRODUCTION
+                           or os.environ.get("ALERTEPGX_COOKIE_SECURE") == "1"),
     PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
 )
 
-# Origines autorisées : le frontend Lovable en développement, puis le DMI.
-_origins = os.environ.get("ALERTEPGX_CORS_ORIGINS", "*")
-CORS(
-    app,
-    resources={r"/api/*": {"origins": _origins},
-               r"/fhir/*": {"origins": _origins},
-               r"/cds-services/*": {"origins": _origins}},
-    allow_headers=["Content-Type", "Authorization", "ngrok-skip-browser-warning"],
-)
+# Render et les reverse-proxies terminent TLS en amont : sans cela Flask
+# croit parler en clair et construit des URL http:// dans les Bundle FHIR.
+if PRODUCTION:
+    from werkzeug.middleware.proxy_fix import ProxyFix
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+
+# CORS : aucune origine tierce par défaut. Le navigateur qui sert l'interface
+# est de même origine et n'en a pas besoin ; seul un DMI externe en requiert,
+# et il doit alors être nommé explicitement.
+_origins = [o.strip() for o in
+            (os.environ.get("ALERTEPGX_CORS_ORIGINS") or "").split(",") if o.strip()]
+if _origins:
+    CORS(
+        app,
+        resources={r"/api/*": {"origins": _origins},
+                   r"/fhir/*": {"origins": _origins},
+                   r"/cds-services/*": {"origins": _origins}},
+        allow_headers=["Content-Type", "Authorization"],
+    )
 
 audit.init_db()
+
+
+def _controle_de_deploiement() -> list[str]:
+    """Défauts de configuration dangereux sur une adresse publique."""
+    alertes = []
+    if not _cle:
+        alertes.append("ALERTEPGX_SECRET_KEY absente : les sessions seront "
+                       "invalidées à chaque redémarrage.")
+    if not os.environ.get("ALERTEPGX_AUDIT_SALT"):
+        alertes.append("ALERTEPGX_AUDIT_SALT absent : le journal d'audit ne "
+                       "sera pas corrélable entre deux redémarrages.")
+    if auth.comptes_non_configures:
+        alertes.append(
+            "Mot de passe de développement encore actif pour : "
+            + ", ".join(auth.comptes_non_configures)
+            + ". Définir ALERTEPGX_MDP_<IDENTIFIANT> ou ALERTEPGX_MDP_DEFAUT.")
+    if "*" in _origins:
+        alertes.append("ALERTEPGX_CORS_ORIGINS vaut « * » : toute origine "
+                       "peut interroger l'API.")
+    return alertes
+
+
+_ALERTES_DEPLOIEMENT = _controle_de_deploiement()
+for _alerte in _ALERTES_DEPLOIEMENT:
+    print(f"[AlertePGx] {'ERREUR' if PRODUCTION else 'attention'} : {_alerte}",
+          flush=True)
+
+# En production, un mot de passe de développement actif est une faute de
+# configuration, pas un avertissement : on refuse de démarrer.
+if PRODUCTION and auth.comptes_non_configures:
+    raise SystemExit(
+        "[AlertePGx] Demarrage refuse : mot de passe de developpement actif "
+        f"pour {', '.join(auth.comptes_non_configures)}. "
+        "Definir ALERTEPGX_MDP_DEFAUT ou ALERTEPGX_MDP_<IDENTIFIANT>.")
 
 FHIR_JSON = "application/fhir+json"
 
@@ -117,11 +169,13 @@ for _route, _file in _PAGES.items():
 
 @app.get("/health")
 def health():
+    """Sonde de disponibilité. Ne divulgue aucun détail de configuration."""
     return jsonify({
         "status": "ok",
         "service": "AlertePGx",
         "version": __version__,
         "fhir": fhir.FHIR_VERSION,
+        "hl7v2": hl7v2.VERSION,
     })
 
 

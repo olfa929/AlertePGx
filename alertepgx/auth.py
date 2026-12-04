@@ -92,18 +92,45 @@ class Utilisateur:
         }
 
 
-# Comptes de démonstration. Les mots de passe sont hachés au démarrage ;
-# en production, ce magasin est remplacé par l'annuaire de l'établissement.
-_COMPTES_DEMO = [
-    ("l.ammar", "Dr Lina Ammar", "anesthesiste", "demo1234"),
-    ("e.benbrika", "Emna Ben Brika", "iade", "demo1234"),
-    ("pharmacie", "Pharmacie hospitalière", "pharmacien", "demo1234"),
+# Comptes du prototype. En production, ce magasin est remplacé par
+# l'annuaire de l'établissement (LDAP / OIDC).
+#
+# Les mots de passe ne sont jamais écrits ici : chacun se lit dans
+# l'environnement, sous ALERTEPGX_MDP_<IDENTIFIANT> (points et tirets
+# remplacés par des soulignés), à défaut ALERTEPGX_MDP_DEFAUT.
+# Sans configuration, un mot de passe de développement est utilisé et
+# l'application le signale au démarrage : il ne doit jamais atteindre
+# une adresse publique.
+MDP_DEVELOPPEMENT = "demo1234"
+
+_COMPTES = [
+    ("l.ammar", "Dr Lina Ammar", "anesthesiste"),
+    ("e.benbrika", "Emna Ben Brika", "iade"),
+    ("pharmacie", "Pharmacie hospitalière", "pharmacien"),
 ]
 
-_UTILISATEURS: dict[str, Utilisateur] = {
-    ident: Utilisateur(ident, nom, role, hash_password(mdp))
-    for ident, nom, role, mdp in _COMPTES_DEMO
-}
+
+def _variable_env(identifiant: str) -> str:
+    return "ALERTEPGX_MDP_" + identifiant.upper().replace(".", "_").replace("-", "_")
+
+
+def _mot_de_passe(identifiant: str) -> tuple[str, bool]:
+    """(mot de passe, est_le_defaut_de_developpement)."""
+    depuis_env = (os.environ.get(_variable_env(identifiant))
+                  or os.environ.get("ALERTEPGX_MDP_DEFAUT"))
+    if depuis_env:
+        return depuis_env, False
+    return MDP_DEVELOPPEMENT, True
+
+
+_UTILISATEURS: dict[str, Utilisateur] = {}
+comptes_non_configures: list[str] = []
+
+for _ident, _nom, _role in _COMPTES:
+    _mdp, _defaut = _mot_de_passe(_ident)
+    if _defaut:
+        comptes_non_configures.append(_ident)
+    _UTILISATEURS[_ident] = Utilisateur(_ident, _nom, _role, hash_password(_mdp))
 
 
 def authentifier(identifiant: str, mot_de_passe: str) -> Utilisateur | None:

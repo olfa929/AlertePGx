@@ -1,24 +1,53 @@
 services:
   - type: web
-    name: alertepgx-api
+    name: alertepgx
     runtime: python
     plan: free
+    region: frankfurt
     buildCommand: pip install -r requirements.txt
-    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --workers 2 --timeout 60
+    # 2 workers suffisent : l'application est sans etat cote serveur
+    # (sessions signees en cookie), seul le journal d'audit touche le disque.
+    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --workers 2 --timeout 60 --access-logfile -
     healthCheckPath: /health
     envVars:
       - key: PYTHON_VERSION
         value: "3.12"
-      # Origines autorisées : remplacer par l'URL exacte du frontend Lovable.
-      - key: ALERTEPGX_CORS_ORIGINS
-        sync: false
-      # Sel HMAC du journal d'audit — à générer une fois et ne plus changer,
-      # sinon les entrées antérieures ne sont plus corrélables.
+
+      - key: ALERTEPGX_ENV
+        value: production
+
+      # Cle de session. Regeneree = toutes les sessions invalidees.
+      - key: ALERTEPGX_SECRET_KEY
+        generateValue: true
+
+      # Sel HMAC de pseudonymisation du journal. A NE PLUS CHANGER une fois
+      # fixe, sinon les entrees anterieures ne sont plus correlables.
       - key: ALERTEPGX_AUDIT_SALT
         generateValue: true
+
+      # Mots de passe des comptes. Sans eux, l'application REFUSE de demarrer
+      # en production. A saisir dans le tableau de bord Render, jamais ici.
+      - key: ALERTEPGX_MDP_L_AMMAR
+        sync: false
+      - key: ALERTEPGX_MDP_E_BENBRIKA
+        sync: false
+      - key: ALERTEPGX_MDP_PHARMACIE
+        sync: false
+
+      # Origines tierces autorisees (liste separee par des virgules).
+      # Vide = aucune : l'interface est servie par le meme domaine.
+      - key: ALERTEPGX_CORS_ORIGINS
+        sync: false
+
+      # Offre gratuite : pas de disque persistant, /tmp est ephemere.
+      # Le journal d'audit repart donc a zero a chaque redemarrage.
+      # Pour le conserver, passer a une offre payante et decommenter le
+      # bloc `disk` ci-dessous, ou brancher une base geree.
       - key: ALERTEPGX_AUDIT_DB
-        value: /var/data/alertepgx_audit.db
-    disk:
-      name: alertepgx-audit
-      mountPath: /var/data
-      sizeGB: 1
+        value: /tmp/alertepgx_audit.db
+
+    # disk:
+    #   name: alertepgx-audit
+    #   mountPath: /var/data
+    #   sizeGB: 1
+    # (et remplacer ALERTEPGX_AUDIT_DB par /var/data/alertepgx_audit.db)

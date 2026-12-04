@@ -20,6 +20,10 @@ from pathlib import Path
 from typing import Any
 
 DB_PATH = Path(os.environ.get("ALERTEPGX_AUDIT_DB", "alertepgx_audit.db"))
+# Sans disque persistant (offre gratuite Render, conteneur ephemere), le
+# journal repart a zero a chaque redemarrage. C'est acceptable pour une
+# demonstration, pas pour un usage reel : une base geree est alors requise.
+DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 
 # En production, ALERTEPGX_AUDIT_SALT doit être fourni par l'environnement :
 # un sel éphémère rendrait le journal non corrélable entre deux redémarrages.
