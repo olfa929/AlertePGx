@@ -23,34 +23,60 @@
   letter-spacing:.14em;color:var(--ink-3)}
 .chart-head .bar dd{margin:4px 0 0;font-size:17px;font-weight:700}
 
-/* planche anatomique tridimensionnelle */
-.body-view{position:relative;height:430px;
-  background:radial-gradient(118% 88% at 50% 8%,#223052 0%,#141C2E 48%,#0B111C 100%);
+/* planche anatomique : mannequin et points de mesure */
+.body-view{position:relative;height:500px;
+  background:radial-gradient(120% 86% at 50% 6%,#22314F 0%,#151D2F 50%,#0A1018 100%);
   border-bottom:1px solid var(--rule);overflow:hidden;
-  -webkit-user-select:none;user-select:none;touch-action:pan-y}
+  -webkit-user-select:none;user-select:none}
 .body-view::after{content:"";position:absolute;inset:0;pointer-events:none;
-  background:repeating-linear-gradient(0deg,rgba(255,255,255,.028) 0 1px,
+  background:repeating-linear-gradient(0deg,rgba(255,255,255,.025) 0 1px,
              transparent 1px 3px)}
-.b3d-lines{position:absolute;inset:0;pointer-events:none;overflow:visible}
-.b3d-line{fill:none;stroke:rgba(190,210,245,.5);stroke-width:1;
+.bm-stage{position:relative;height:100%;aspect-ratio:569/1140;margin:0 auto}
+.bm-img{display:block;width:100%;height:100%;object-fit:contain;
+  filter:drop-shadow(0 14px 26px rgba(0,0,0,.5)) contrast(1.04)}
+
+/* point de mesure : pastille pleine et halo diffusant */
+.bm-dot{position:absolute;width:13px;height:13px;margin:-6.5px 0 0 -6.5px;
+  border-radius:50%;background:var(--c);
+  box-shadow:0 0 0 2.5px rgba(10,16,26,.72),0 0 13px 2px var(--c);z-index:3}
+.bm-dot i{position:absolute;inset:0;border-radius:50%;border:1.5px solid var(--c);
+  opacity:0;animation:bm-halo 2.6s ease-out infinite}
+.bm-beat{--periode:.85s}
+.bm-beat i{animation:bm-halo var(--periode) cubic-bezier(.2,.75,.4,1) infinite}
+.bm-beat{animation:bm-pouls var(--periode) ease-in-out infinite}
+@keyframes bm-halo{0%{transform:scale(1);opacity:.85}
+                   70%{transform:scale(3.6);opacity:0}100%{opacity:0}}
+@keyframes bm-pouls{0%,72%,100%{transform:scale(1)}
+                    8%{transform:scale(1.42)}22%{transform:scale(1.08)}
+                    32%{transform:scale(1.26)}}
+
+.bm-lines{position:absolute;inset:0;width:100%;height:100%;
+  pointer-events:none;z-index:2}
+.bm-line{fill:none;stroke:rgba(190,212,250,.42);stroke-width:1;
   stroke-dasharray:3 2.5}
-.b3d-pt{fill:#fff;stroke:rgba(120,160,230,.9);stroke-width:1.2}
-.b3d-tag{position:absolute;pointer-events:none;white-space:nowrap;
-  background:rgba(12,18,30,.84);border:1px solid rgba(150,180,230,.34);
-  padding:5px 11px;backdrop-filter:blur(3px)}
-.b3d-left{left:14px}
-.b3d-right{right:14px;text-align:right}
-.b3d-k{display:block;font-size:9px;font-weight:700;text-transform:uppercase;
-  letter-spacing:.17em;color:#92A6C8}
-.b3d-v{display:block;font-size:19px;font-weight:700;line-height:1.2;
+.bm-tag{position:absolute;pointer-events:none;white-space:nowrap;z-index:4;
+  background:rgba(10,16,28,.82);border:1px solid rgba(150,180,230,.3);
+  border-left:3px solid rgba(150,180,230,.5);padding:6px 12px}
+.bm-left{left:14px}
+.bm-right{right:14px;text-align:right;border-left:1px solid rgba(150,180,230,.3);
+  border-right:3px solid rgba(150,180,230,.5)}
+.bm-k{display:block;font-size:9px;font-weight:700;text-transform:uppercase;
+  letter-spacing:.17em;color:#8FA3C6}
+.bm-v{display:block;font-size:21px;font-weight:700;line-height:1.15;
   font-variant-numeric:tabular-nums}
-.b3d-v em{font-style:normal;font-size:11.5px;margin-left:3px;color:#A8B8D4}
-.b3d-hint{position:absolute;left:0;right:0;bottom:9px;text-align:center;
-  font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;
-  color:rgba(165,185,220,.5);pointer-events:none}
-.b3d-fallback{position:absolute;inset:0;display:grid;place-items:center;
+.bm-v em{font-style:normal;font-size:11.5px;margin-left:3px;color:#9FB0CC}
+.bm-s{display:block;font-size:10px;font-style:italic;color:#73829C;margin-top:2px}
+.bm-legend{position:absolute;left:0;right:0;bottom:8px;display:flex;
+  justify-content:center;gap:16px;font-size:9.5px;letter-spacing:.12em;
+  text-transform:uppercase;color:rgba(165,185,220,.6);pointer-events:none}
+.bm-legend b{display:inline-block;width:7px;height:7px;border-radius:50%;
+  margin-right:5px;vertical-align:middle}
+.bm-fallback{position:absolute;inset:0;display:grid;place-items:center;
   color:#A8B8D4;font-style:italic;font-size:14px;padding:24px;text-align:center}
-@media(max-width:860px){.body-view{height:370px}}
+@media(max-width:1100px){
+  .bm-tag{padding:4px 9px}.bm-v{font-size:17px}.bm-s{display:none}
+}
+@media(max-width:860px){.body-view{height:420px}}
 </style>
 </head>
 <body>
@@ -156,7 +182,7 @@ try {
           <div class="card-head"><h3>Planche clinique</h3>
             <span class="meta"><i class="dot live"></i> moniteur</span></div>
           <div class="body-view" id="planche">
-            <div class="b3d-fallback" id="planche3dErr">Chargement de la planche…</div>
+            <div class="bm-fallback">Chargement de la planche…</div>
           </div>
         </section>
 
@@ -180,40 +206,49 @@ try {
       </div>
     </div>`;
 
-  // Planche 3D : chargée après le rendu du dossier, et facultative —
-  // si WebGL ou le CDN font défaut, le dossier reste entièrement lisible.
+  // Planche anatomique : chargée après le dossier, et facultative — en cas
+  // d'échec le dossier reste entièrement lisible.
+  const temperatureNiveau = temp == null ? 'nc'
+    : (temp >= 38 || temp <= 35.5) ? 'orange' : 'vert';
+  const fcNiveau = fc == null ? 'nc' : (fc > 100 || fc < 50) ? 'jaune' : 'vert';
+  const paNiveau = pas == null ? 'nc' : (pas >= 140 || pas < 90) ? 'jaune' : 'vert';
+
   const reperes = [
-    repere('spo2', 'SpO2', spo2, '%', nSpo2, 'left'),
-    repere('fc', 'Fréq. cardiaque', fc, '/min', 'vert', 'right'),
-    repere('pa', 'Pression art.', pas != null ? `${pas}/${pad}` : null, 'mmHg', 'vert', 'right'),
-    repere('temperature', 'Température', temp, '°C', 'vert', 'left'),
+    repere('temperature', 'Température', temp, '°C', temperatureNiveau, 'left'),
+    repere('pa', 'Pression art.', pas != null ? `${pas}/${pad}` : null, 'mmHg',
+           paNiveau, 'left'),
     repere('dfg', 'DFG', dfg, 'mL/min', nDfg, 'left'),
+    repere('fc', 'Fréq. cardiaque', fc, '/min', fcNiveau, 'right'),
+    repere('spo2', 'SpO2', spo2, '%', nSpo2, 'right'),
   ].filter(Boolean);
 
-  // Deux colonnes : on échelonne verticalement pour éviter les chevauchements.
+  // Deux colonnes, échelonnées pour éviter les chevauchements.
   const compteur = { left: 0, right: 0 };
-  const depart = { left: 11, right: 22 };
+  const depart = { left: 7, right: 30 };
   for (const r of reperes) {
-    r.haut = depart[r.cote] + compteur[r.cote]++ * 26;
+    r.haut = depart[r.cote] + compteur[r.cote]++ * 23;
   }
 
   try {
-    const { mountBody3D } = await import('/static/js/body3d.js');
+    const { mountBodyMap } = await import('/static/js/bodymap.js');
     const hote = document.getElementById('planche');
-    hote.innerHTML = '';
-    const demonter = mountBody3D(hote, reperes);
-    // positionnement vertical des étiquettes, dans l'ordre des repères
-    hote.querySelectorAll('.b3d-tag').forEach((el, i) => {
-      el.style.top = `${reperes[i].haut}%`;
-    });
+    const demonter = mountBodyMap(hote, reperes, fc);
+    for (const r of reperes) {
+      const tag = hote.querySelector(`.bm-tag[data-cle="${r.cle}"]`);
+      if (tag) tag.style.top = `${r.haut}%`;
+    }
     hote.insertAdjacentHTML('beforeend',
-      '<div class="b3d-hint">Faites glisser pour pivoter</div>');
+      `<div class="bm-legend">
+         <span><b style="background:#4DA3FF"></b>dans les bornes</span>
+         <span><b style="background:#F0B429"></b>à surveiller</span>
+         <span><b style="background:#FF4D5E"></b>hors bornes</span>
+       </div>`);
     window.addEventListener('pagehide', demonter, { once: true });
   } catch (err) {
-    console.error('Planche 3D indisponible :', err);
-    const hote = document.getElementById('planche');
-    hote.innerHTML = '<div class="b3d-fallback">Planche tridimensionnelle indisponible ' +
-      'sur ce poste — les constantes restent lisibles ci-contre.</div>';
+    console.error('Planche anatomique indisponible :', err);
+    document.getElementById('planche').innerHTML =
+      '<div class="bm-fallback">Planche anatomique indisponible — ' +
+      'les constantes restent lisibles ci-contre.</div>';
   }
 } catch (err) {
   errorBox($('#erreur'), err.message);
